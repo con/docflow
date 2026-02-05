@@ -78,3 +78,4 @@ Thumbs.db
 
 # npm (shouldn't be in this project)
 .npm/
+uv.lock

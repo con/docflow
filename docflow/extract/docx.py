@@ -94,7 +94,7 @@ def _extract_comments_xml(docx_path: Path) -> list[Comment]:
     Returns:
         List of Comment objects
     """
-    comments = []
+    comments: list[Comment] = []
 
     try:
         with zipfile.ZipFile(docx_path, "r") as docx_zip:
@@ -112,6 +112,9 @@ def _extract_comments_xml(docx_path: Path) -> list[Comment]:
                     comment_id = comment_elem.get(
                         f"{{{WORD_NS['w']}}}id"
                     )
+                    if not comment_id:
+                        continue  # Skip comments without ID
+
                     author = comment_elem.get(
                         f"{{{WORD_NS['w']}}}author", "Unknown"
                     )
@@ -168,20 +171,22 @@ def _extract_threading_from_document_xml(docx_path: Path) -> dict[str, list[str]
                 root = tree.getroot()
 
                 # Find all comment range markers
-                comment_ranges = []
+                comment_ranges: list[tuple[str, str]] = []
                 for elem in root.iter():
                     if elem.tag == f"{{{WORD_NS['w']}}}commentRangeStart":
                         comment_id = elem.get(f"{{{WORD_NS['w']}}}id")
-                        comment_ranges.append(("start", comment_id, elem))
+                        if comment_id:
+                            comment_ranges.append(("start", comment_id))
                     elif elem.tag == f"{{{WORD_NS['w']}}}commentRangeEnd":
                         comment_id = elem.get(f"{{{WORD_NS['w']}}}id")
-                        comment_ranges.append(("end", comment_id, elem))
+                        if comment_id:
+                            comment_ranges.append(("end", comment_id))
 
                 # Build threading map by analyzing nesting
                 thread_map: dict[str, list[str]] = {}
                 active_ranges: list[str] = []
 
-                for marker_type, comment_id, _ in comment_ranges:
+                for marker_type, comment_id in comment_ranges:
                     if marker_type == "start":
                         # If there's an active parent range, this is a child
                         if active_ranges:
@@ -252,8 +257,8 @@ def group_comments_by_thread(comments: list[Comment]) -> dict[str, list[Comment]
     for comment in comments:
         if comment.parent_id:
             # Find the top-level parent
-            parent = comment
-            while parent.parent_id is not None:
+            parent: Comment | None = comment
+            while parent and parent.parent_id is not None:
                 parent = comment_lookup.get(parent.parent_id)
                 if parent is None:
                     break

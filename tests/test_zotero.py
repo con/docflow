@@ -2,7 +2,7 @@
 
 import json
 from pathlib import Path
-from unittest.mock import MagicMock, Mock, patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -164,7 +164,7 @@ def test_check_items_with_collection(mock_zotero) -> None:
     client = ZoteroClient(group_id="123", api_key="key")
     citations = [Citation(type=CitationType.DOI, value="10.1038/nature12345")]
 
-    result = client.check_items(citations, collection_key="ABCD1234")
+    _ = client.check_items(citations, collection_key="ABCD1234")
 
     # Should have called collection_items instead of items
     mock_zotero.collection_items.assert_called_once_with("ABCD1234")
@@ -289,7 +289,7 @@ def test_export_bibtex_to_file(mock_zotero, tmp_path: Path) -> None:
     output_file = tmp_path / "references.bib"
 
     client = ZoteroClient(group_id="123", api_key="key")
-    result = client.export_bibtex(collection_key="ABCD1234", output_path=output_file)
+    _ = client.export_bibtex(collection_key="ABCD1234", output_path=output_file)
 
     assert output_file.exists()
     assert output_file.read_text() == "@article{test}"

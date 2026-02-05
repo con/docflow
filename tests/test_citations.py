@@ -1,6 +1,5 @@
 """Tests for citation detection and parsing."""
 
-import pytest
 
 from docflow.extract.citations import (
     Citation,

@@ -96,7 +96,7 @@ class ZoteroClient:
         Returns:
             Dictionary with 'new', 'existing', and 'failed' citation lists
         """
-        result = {
+        result: dict[str, list[Citation]] = {
             "new": [],
             "existing": [],
             "failed": [],
@@ -155,7 +155,7 @@ class ZoteroClient:
             logger.info("DRY RUN - No changes will be made")
             return self.check_items(citations, collection_key)
 
-        result = {
+        result: dict[str, list[Citation]] = {
             "added": [],
             "skipped": [],
             "failed": [],
@@ -174,7 +174,6 @@ class ZoteroClient:
 
                     # Add to collection if specified
                     if collection_key and resp["successful"]:
-                        item_key = resp["successful"]["0"]["key"]
                         self.zot.addto_collection(collection_key, item)
 
                     result["added"].append(citation)
@@ -217,7 +216,7 @@ class ZoteroClient:
 
             # Get BibTeX export
             # pyzotero doesn't have direct BibTeX export, so we use the API
-            bibtex = self.zot.collection_items(
+            bibtex: str = self.zot.collection_items(  # type: ignore[assignment]
                 collection_key, format="bibtex"
             )
 
@@ -247,21 +246,21 @@ class ZoteroClient:
 
         elif citation.type == CitationType.ARXIV:
             # Create basic arXiv item
-            item = self.zot.item_template("preprint")
+            item: dict[str, Any] = self.zot.item_template("preprint")  # type: ignore[assignment]
             item["title"] = f"arXiv:{citation.value}"
             item["url"] = f"https://arxiv.org/abs/{citation.value}"
             return item
 
         elif citation.type == CitationType.PMID:
             # Create basic PMID item
-            item = self.zot.item_template("journalArticle")
+            item = self.zot.item_template("journalArticle")  # type: ignore[assignment]
             item["title"] = f"PMID:{citation.value}"
             item["extra"] = f"PMID: {citation.value}"
             return item
 
         elif citation.type == CitationType.URL:
             # Create webpage item
-            item = self.zot.item_template("webpage")
+            item = self.zot.item_template("webpage")  # type: ignore[assignment]
             item["title"] = citation.value
             item["url"] = citation.value
             return item
@@ -294,7 +293,7 @@ class ZoteroClient:
             logger.debug(f"Fetching metadata from CrossRef for DOI: {doi}")
 
             with urllib.request.urlopen(req, timeout=10) as response:
-                metadata = json.loads(response.read().decode("utf-8"))
+                metadata: dict[str, Any] = json.loads(response.read().decode("utf-8"))
 
             # Use the original DOI (with version) in the metadata
             metadata["DOI"] = original_doi
@@ -339,7 +338,7 @@ class ZoteroClient:
         }
 
         zotero_type = type_map.get(csl_type, "journalArticle")
-        item = self.zot.item_template(zotero_type)
+        item: dict[str, Any] = self.zot.item_template(zotero_type)  # type: ignore[assignment]
 
         # Title - handle both string and list formats
         title = metadata.get("title")

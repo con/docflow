@@ -1,6 +1,5 @@
 """Basic package tests."""
 
-import pytest
 
 import docflow
 
@@ -14,10 +13,7 @@ def test_version() -> None:
 
 def test_imports() -> None:
     """Test that key modules can be imported."""
-    from docflow import config
-    from docflow import cli
-    from docflow import extract
-    from docflow import integrations
+    from docflow import cli, config, extract, integrations
 
     assert config is not None
     assert cli is not None

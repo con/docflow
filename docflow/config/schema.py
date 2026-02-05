@@ -1,6 +1,5 @@
 """Configuration schema using Pydantic for validation."""
 
-from pathlib import Path
 from typing import Any
 
 from pydantic import BaseModel, Field, field_validator
@@ -86,10 +85,10 @@ class ZoteroConfig(BaseModel):
         description="Environment variable name for Zotero API key",
     )
     export: ZoteroExportConfig = Field(
-        default_factory=ZoteroExportConfig, description="Export settings"
+        default_factory=lambda: ZoteroExportConfig(), description="Export settings"
     )
     integration: ZoteroIntegrationConfig = Field(
-        default_factory=ZoteroIntegrationConfig, description="Integration settings"
+        default_factory=lambda: ZoteroIntegrationConfig(), description="Integration settings"
     )
 
     @field_validator("mode")
@@ -130,7 +129,7 @@ class CommentsConfig(BaseModel):
         default=True, description="Parse comment threading/nesting"
     )
     alert_regex: str | None = Field(
-        None, description="Regex pattern to highlight specific comments"
+        default=None, description="Regex pattern to highlight specific comments"
     )
     output_format: str = Field(
         default="json", description="Output format: json, md, csv"
@@ -168,10 +167,10 @@ class ExtractConfig(BaseModel):
     """Metadata extraction configuration."""
 
     comments: CommentsConfig = Field(
-        default_factory=CommentsConfig, description="Comment extraction settings"
+        default_factory=lambda: CommentsConfig(), description="Comment extraction settings"
     )
     google_docs: GoogleDocsConfig = Field(
-        default_factory=GoogleDocsConfig, description="Google Docs API settings"
+        default_factory=lambda: GoogleDocsConfig(), description="Google Docs API settings"
     )
 
 
@@ -194,10 +193,10 @@ class AIConfig(BaseModel):
         default=".docflow/prompts/", description="Directory for AI prompt templates"
     )
     active_prompt: str | None = Field(
-        None, description="Active prompt template (e.g., 'grant-nih-r01.md')"
+        default=None, description="Active prompt template (e.g., 'grant-nih-r01.md')"
     )
     context_engineering: COSTARConfig = Field(
-        default_factory=COSTARConfig, description="Context engineering settings"
+        default_factory=lambda: COSTARConfig(), description="Context engineering settings"
     )
 
 
@@ -233,10 +232,10 @@ class MetadataConfig(BaseModel):
     """Document metadata configuration."""
 
     wordcount: WordCountConfig = Field(
-        default_factory=WordCountConfig, description="Word count settings"
+        default_factory=lambda: WordCountConfig(), description="Word count settings"
     )
     figures: FiguresConfig = Field(
-        default_factory=FiguresConfig, description="Figure extraction settings"
+        default_factory=lambda: FiguresConfig(), description="Figure extraction settings"
     )
 
 
@@ -261,7 +260,7 @@ class LogsConfig(BaseModel):
 class OutputConfig(BaseModel):
     """Output configuration."""
 
-    logs: LogsConfig = Field(default_factory=LogsConfig, description="Logging settings")
+    logs: LogsConfig = Field(default_factory=lambda: LogsConfig(), description="Logging settings")
 
 
 class DocflowConfig(BaseModel):
@@ -269,21 +268,21 @@ class DocflowConfig(BaseModel):
 
     project: ProjectConfig
     sync: SyncConfig | None = Field(
-        default_factory=SyncConfig, description="Sync configuration"
+        default_factory=lambda: SyncConfig(), description="Sync configuration"
     )
     zotero: ZoteroConfig | None = None
     citations: CitationsConfig = Field(
-        default_factory=CitationsConfig, description="Citation detection settings"
+        default_factory=lambda: CitationsConfig(), description="Citation detection settings"
     )
     extract: ExtractConfig = Field(
-        default_factory=ExtractConfig, description="Metadata extraction settings"
+        default_factory=lambda: ExtractConfig(), description="Metadata extraction settings"
     )
-    ai: AIConfig = Field(default_factory=AIConfig, description="AI assistance settings")
+    ai: AIConfig = Field(default_factory=lambda: AIConfig(), description="AI assistance settings")
     metadata: MetadataConfig = Field(
-        default_factory=MetadataConfig, description="Document metadata settings"
+        default_factory=lambda: MetadataConfig(), description="Document metadata settings"
     )
     output: OutputConfig = Field(
-        default_factory=OutputConfig, description="Output settings"
+        default_factory=lambda: OutputConfig(), description="Output settings"
     )
 
     model_config = {"extra": "allow"}  # Allow extra fields for extensibility
