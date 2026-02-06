@@ -63,23 +63,26 @@ uv pip install docflow
 pip install docflow
 ```
 
+## Implementation Status
+
+### ✅ Fully Implemented
+
+- **CLI Commands**: `extract comments`, `zotero check`, `zotero push`
+- **Configuration System**: Pydantic validation, document-type defaults
+- **Citation Extraction**: DOI, arXiv, PMID, bioRxiv, URLs with normalization
+- **Word Comment Extraction**: Threading, automatic citation detection
+- **Zotero Integration**: Deduplication, CrossRef metadata fetching
+- **Test Coverage**: 99 tests passing, 91.57% coverage
+
+### 🚧 Coming Soon
+
+- `docflow init` - Project initialization with templates
+- `docflow convert` - Format conversion (docx ↔ md ↔ tex ↔ html)
+- `docflow sync` - Google Drive and Overleaf sync
+- Google Docs API integration
+- BibTeX export command
+
 ## Quick Start
-
-### Initialize a new project
-
-```bash
-# Create a new grant project from template
-docflow init --template grant-nih-r01 --name "My R01 Grant"
-
-# Or interactively
-docflow init --interactive
-```
-
-This creates:
-- `.docflow/config.yaml` - Project configuration
-- `.docflow/prompts/` - AI context templates
-- `Makefile` - Workflow automation
-- `README.md` - Project documentation
 
 ### Extract comments from Word documents
 
