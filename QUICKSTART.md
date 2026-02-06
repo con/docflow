@@ -1,5 +1,51 @@
 # Docflow Quick Start Guide
 
+## Quick Setup for Automated Workflow
+
+### 1. Initialize Your Project
+
+```bash
+cd /home/yoh/doc/papers.withothers/2026-dandi
+
+# Initialize docflow with project settings
+docflow init --name "DANDI Paper" \
+  --gdrive-remote "gdrive:DANDI/" \
+  --zotero-group-id "YOUR_GROUP_ID"
+
+# This creates:
+#   .docflow/config.yaml  - Project configuration
+#   Makefile              - Automated workflow
+```
+
+### 2. Run Automated Workflow
+
+```bash
+# Run default workflow: sync, convert to markdown, extract comments
+make
+
+# Or run complete workflow including Zotero check
+make all
+
+# Individual targets:
+make sync           # Sync from Google Drive
+make md             # Convert .docx to .md
+make comments       # Extract comments
+make zotero-check   # Check citations (dry-run)
+make zotero-push    # Push to Zotero
+make clean          # Remove generated files
+make help           # Show all targets
+```
+
+### 3. Set Up Zotero (Optional)
+
+```bash
+# Get API key from https://www.zotero.org/settings/keys
+export ZOTERO_API_KEY="your-key-here"
+
+# Add to your shell profile for persistence
+echo 'export ZOTERO_API_KEY="your-key"' >> ~/.bashrc
+```
+
 ## Installation
 
 ### Option 1: Using uv (recommended - no venv needed)

@@ -67,25 +67,51 @@ pip install docflow
 
 ### ✅ Fully Implemented
 
-- **CLI Commands**: `extract comments`, `zotero check/push`, `convert docx-to-md/md-to-docx`
+- **Automated Workflow**: `docflow init` + Makefile generation
+- **CLI Commands**: `extract comments`, `zotero check/push`, `convert docx-to-md/md-to-docx`, `init`
 - **Configuration System**: Pydantic validation, document-type defaults
 - **Citation Extraction**: DOI, arXiv, PMID, bioRxiv, URLs with normalization
 - **Word Comment Extraction**: Threading, automatic citation detection
 - **Zotero Integration**: Deduplication, CrossRef metadata fetching
 - **Document Conversion**: Word ↔ Markdown (via pandoc)
-- **Test Coverage**: 104 tests passing, 77% coverage
+- **Test Coverage**: 110 tests passing, 78.5% coverage
 
 ### 🚧 Coming Soon
 
-- `docflow init` - Project initialization with templates
 - Additional conversions: md ↔ tex ↔ html
-- `docflow sync` - Google Drive and Overleaf sync
+- `docflow sync` - Automated Google Drive sync command
 - Google Docs API integration
 - BibTeX export command
+- Document templates (grant-nih-r01, paper-nature, etc.)
 
 ## Quick Start
 
-### Extract comments from Word documents
+### Automated Workflow (Recommended)
+
+Initialize your project with automated Makefile:
+
+```bash
+# Initialize project
+docflow init --name "My Paper" \
+  --gdrive-remote "gdrive:MyFolder/" \
+  --zotero-group-id "12345"
+
+# Run automated workflow
+make          # Sync, convert to markdown, extract comments
+make all      # Full workflow + Zotero check
+```
+
+The Makefile automates:
+- **Sync** from Google Drive (rclone)
+- **Convert** .docx → .md (pandoc)
+- **Extract** comments with citations
+- **Push** citations to Zotero
+
+### Manual CLI Commands
+
+Or use CLI commands directly:
+
+#### Extract comments from Word documents
 
 ```bash
 # Extract comments with citations
