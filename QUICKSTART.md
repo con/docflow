@@ -2,14 +2,24 @@
 
 ## Installation
 
-### Option 1: Install from local development copy
+### Option 1: Using uv (recommended - no venv needed)
 
-From the DANDI project directory (or any project where you want to use docflow):
+Run docflow commands directly from any directory:
+
+```bash
+# No installation needed - uv handles it automatically
+uv run --with /home/yoh/proj/docflow docflow --version
+uv run --with /home/yoh/proj/docflow docflow extract comments file.docx
+```
+
+### Option 2: Install in project venv
+
+From your project directory (e.g., DANDI paper):
 
 ```bash
 cd /home/yoh/doc/papers.withothers/2026-dandi
 
-# Using uv (recommended)
+# Using uv
 uv venv
 source .venv/bin/activate
 uv pip install -e /home/yoh/proj/docflow
@@ -18,32 +28,34 @@ uv pip install -e /home/yoh/proj/docflow
 python -m venv .venv
 source .venv/bin/activate
 pip install -e /home/yoh/proj/docflow
-```
 
-### Option 2: Install with uv run (no venv needed)
-
-```bash
-# Run docflow commands directly without creating a venv
-uv run --with /home/yoh/proj/docflow docflow --version
+# Then just use docflow directly
+docflow --version
 ```
 
 ## Usage
 
 ### 1. Extract Comments from Word Documents
 
-If you have `.docx` files with comments (e.g., from Google Drive):
+Extract comments and citations from `.docx` files (e.g., synced from Google Drive):
 
 ```bash
-# Copy the example script
-cp /home/yoh/proj/docflow/examples/extract_comments_example.py .
+# Extract from a single file
+docflow extract comments manuscript.docx
 
-# Run on a Word document
-python extract_comments_example.py path/to/manuscript.docx
+# Extract from multiple files
+docflow extract comments gdrive/*.docx
+
+# Quiet mode (no output except errors)
+docflow extract comments --quiet manuscript.docx
+
+# Disable threading if you don't need it
+docflow extract comments --no-threading manuscript.docx
 
 # Output: manuscript_comments.json with:
 # - All comments with metadata (author, date, text)
-# - Comment threading (replies)
-# - Extracted citations (DOIs, arXiv IDs, PMIDs, URLs)
+# - Comment threading (nested replies)
+# - Automatically extracted citations (DOIs, arXiv IDs, PMIDs, URLs)
 ```
 
 **Example output:**
@@ -70,28 +82,44 @@ python extract_comments_example.py path/to/manuscript.docx
 
 ### 2. Push Citations to Zotero
 
-If you have Zotero set up for bibliography management:
+Set up your Zotero credentials in `.docflow/config.yaml`:
 
-```bash
-# Set up Zotero credentials
-export ZOTERO_API_KEY="your-api-key-here"
-
-# Edit the example script to set your group ID
-vim /home/yoh/proj/docflow/examples/push_to_zotero_example.py
-# Change ZOTERO_GROUP_ID = "12345" to your actual group ID
-
-# Copy and run
-cp /home/yoh/proj/docflow/examples/push_to_zotero_example.py .
-python push_to_zotero_example.py manuscript_comments.json
-
-# This will:
-# 1. Check which citations are new vs. already in Zotero
-# 2. Fetch metadata from CrossRef for DOIs
-# 3. Create Zotero items with proper metadata
-# 4. Deduplicate (skip existing items)
+```yaml
+zotero:
+  mode: "group"
+  group_id: "12345"  # Your Zotero group ID
+  collection_key: "ABCD1234"  # Optional: specific collection
+  api_key_env: "ZOTERO_API_KEY"
 ```
 
-### 3. Use as a Library (Python Code)
+Then use the CLI:
+
+```bash
+# Set API key
+export ZOTERO_API_KEY="your-api-key-here"
+
+# Check what would be added (dry-run)
+docflow zotero check manuscript_comments.json
+
+# Push citations to Zotero
+docflow zotero push manuscript_comments.json
+
+# Dry-run mode (preview without pushing)
+docflow zotero push --dry-run manuscript_comments.json
+
+# Push to specific collection
+docflow zotero push --collection ABCD1234 manuscript_comments.json
+
+# This automatically:
+# 1. Checks which citations are new vs. already in Zotero
+# 2. Fetches metadata from CrossRef for DOIs
+# 3. Creates properly formatted Zotero items
+# 4. Deduplicates (skips existing items)
+```
+
+### 3. Use as a Library (Advanced/Optional)
+
+For custom workflows, you can use docflow as a Python library:
 
 ```python
 from pathlib import Path
@@ -167,16 +195,17 @@ client = ZoteroClient.from_config(config)
 # 1. Sync Word documents from Google Drive (manual or with rclone)
 rclone sync gdrive:MyPaper/Documents ./gdrive/
 
-# 2. Extract comments and citations
-for file in gdrive/*.docx; do
-    python extract_comments_example.py "$file"
-done
+# 2. Extract comments and citations from all .docx files
+docflow extract comments gdrive/*.docx
 
 # 3. Review the _comments.json files
 cat gdrive/manuscript_comments.json | jq '.citations'
 
-# 4. Push to Zotero
-python push_to_zotero_example.py gdrive/manuscript_comments.json
+# 4. Check what would be added to Zotero
+docflow zotero check gdrive/*_comments.json
+
+# 5. Push to Zotero
+docflow zotero push gdrive/*_comments.json
 ```
 
 ### Workflow 2: Find all citations in comments

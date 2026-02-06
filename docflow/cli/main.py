@@ -1,8 +1,16 @@
 """Main CLI entry point for docflow."""
 
+import json
+import sys
+from pathlib import Path
+
 import click
 
 from docflow import __version__
+from docflow.config import get_zotero_api_key, load_config
+from docflow.extract.citations import Citation, CitationType
+from docflow.extract.docx import extract_comments_from_docx, format_comments_as_json
+from docflow.integrations.zotero import ZoteroClient
 
 
 @click.group()
@@ -87,34 +95,226 @@ def comments(
     """Extract comments from Word documents or Google Docs.
 
     Examples:
+        docflow extract comments manuscript.docx
         docflow extract comments gdrive/*.docx
-        docflow extract comments --source gdocs 1a2b3c4d5e6f
-        docflow extract comments --alert "@dartmouth" file.docx
+        docflow extract comments --no-threading file.docx
+        docflow extract comments --output json file.docx
     """
-    click.echo("Extract comments functionality - coming soon!")
-    click.echo(f"Files: {files}")
-    click.echo(f"Source: {source or 'auto-detect'}")
-    click.echo(f"Threading: {threading}")
-    if alert:
-        click.echo(f"Alert pattern: {alert}")
-    click.echo(f"Output format: {output}")
+    if source == "gdocs":
+        click.echo("Google Docs extraction not yet implemented", err=True)
+        sys.exit(1)
+
+    # Process each file
+    for file_path in files:
+        path = Path(file_path)
+
+        if not quiet:
+            click.echo(f"Processing: {path}")
+
+        try:
+            # Extract comments
+            comments_list = extract_comments_from_docx(
+                path, threading=threading, extract_citations_flag=True
+            )
+
+            # Generate output filename
+            output_path = path.with_name(f"{path.stem}_comments.{output}")
+
+            # Format and save
+            if output == "json":
+                data = format_comments_as_json(comments_list)
+                with open(output_path, "w", encoding="utf-8") as f:
+                    json.dump(data, f, indent=2, ensure_ascii=False)
+
+                if not quiet:
+                    click.echo(f"  Found {len(comments_list)} comment(s)")
+                    citation_count = sum(
+                        len(c.citations) for c in comments_list
+                    )
+                    if citation_count > 0:
+                        click.echo(f"  Extracted {citation_count} citation(s)")
+                    click.echo(f"  Saved to: {output_path}")
+            else:
+                click.echo(f"Output format '{output}' not yet implemented", err=True)
+                sys.exit(1)
+
+        except FileNotFoundError:
+            click.echo(f"Error: File not found: {path}", err=True)
+            sys.exit(1)
+        except ValueError as e:
+            click.echo(f"Error: {e}", err=True)
+            sys.exit(1)
+        except Exception as e:
+            click.echo(f"Error processing {path}: {e}", err=True)
+            sys.exit(1)
 
 
 @zotero.command()
-@click.argument("files", nargs=-1, type=click.Path(exists=True))
+@click.argument("files", nargs=-1, type=click.Path(exists=True), required=True)
 @click.option("--collection", help="Zotero collection key")
-@click.option("--verbose", "-v", is_flag=True, help="Show detailed metadata")
-def check(files: tuple[str, ...], collection: str | None, verbose: bool) -> None:
-    """Preview what would be added to Zotero (dry-run).
+@click.pass_context
+def check(
+    ctx: click.Context, files: tuple[str, ...], collection: str | None
+) -> None:
+    """Check which citations would be added to Zotero (dry-run).
 
-    Example:
-        docflow zotero check gdrive/*_comments.json
+    Loads citations from JSON files (created by 'docflow extract comments')
+    and checks which ones are new vs. already in your Zotero library.
+
+    Examples:
+        docflow zotero check manuscript_comments.json
+        docflow zotero check --collection ABCD1234 *.json
     """
-    click.echo("Zotero check functionality - coming soon!")
-    if files:
-        click.echo(f"Files: {files}")
-    if collection:
-        click.echo(f"Collection: {collection}")
+    # Load config to get Zotero credentials
+    try:
+        config = load_config(ctx.obj.get("config_path"))
+    except Exception as e:
+        click.echo(f"Error loading config: {e}", err=True)
+        click.echo(
+            "Make sure .docflow/config.yaml exists or set ZOTERO_API_KEY", err=True
+        )
+        sys.exit(1)
+
+    # Get Zotero client
+    try:
+        client = ZoteroClient.from_config(config)
+    except ValueError as e:
+        click.echo(f"Error: {e}", err=True)
+        sys.exit(1)
+
+    # Load citations from all files
+    all_citations = []
+    for file_path in files:
+        path = Path(file_path)
+        try:
+            with open(path, encoding="utf-8") as f:
+                data = json.load(f)
+
+            for cit_data in data.get("citations", []):
+                all_citations.append(
+                    Citation(
+                        type=CitationType(cit_data["type"]),
+                        value=cit_data["value"],
+                        context=cit_data.get("context", ""),
+                    )
+                )
+        except Exception as e:
+            click.echo(f"Error loading {path}: {e}", err=True)
+            sys.exit(1)
+
+    if not all_citations:
+        click.echo("No citations found in input files")
+        return
+
+    click.echo(f"Loaded {len(all_citations)} citation(s)")
+    click.echo("Checking against Zotero library...")
+
+    # Check items
+    result = client.check_items(all_citations, collection_key=collection)
+
+    # Display results
+    click.echo(f"\n✓ New: {len(result['new'])}")
+    click.echo(f"  Already in library: {len(result['existing'])}")
+    click.echo(f"  Failed: {len(result['failed'])}")
+
+    if result["new"]:
+        click.echo("\nNew citations that would be added:")
+        for cit in result["new"]:
+            click.echo(f"  • {cit.type.value}: {cit.value}")
+
+    if result["existing"]:
+        click.echo("\nAlready in library (will be skipped):")
+        for cit in result["existing"]:
+            click.echo(f"  • {cit.type.value}: {cit.value}")
+
+
+@zotero.command()
+@click.argument("files", nargs=-1, type=click.Path(exists=True), required=True)
+@click.option("--collection", help="Zotero collection key")
+@click.option("--dry-run", is_flag=True, help="Preview without actually pushing")
+@click.pass_context
+def push(
+    ctx: click.Context,
+    files: tuple[str, ...],
+    collection: str | None,
+    dry_run: bool,
+) -> None:
+    """Push citations to Zotero library.
+
+    Loads citations from JSON files and adds them to your Zotero library.
+    Automatically fetches metadata from CrossRef for DOIs and deduplicates.
+
+    Examples:
+        docflow zotero push manuscript_comments.json
+        docflow zotero push --dry-run *.json
+        docflow zotero push --collection ABCD1234 file.json
+    """
+    # Load config
+    try:
+        config = load_config(ctx.obj.get("config_path"))
+    except Exception as e:
+        click.echo(f"Error loading config: {e}", err=True)
+        sys.exit(1)
+
+    # Get Zotero client
+    try:
+        client = ZoteroClient.from_config(config)
+    except ValueError as e:
+        click.echo(f"Error: {e}", err=True)
+        sys.exit(1)
+
+    # Load citations
+    all_citations = []
+    for file_path in files:
+        path = Path(file_path)
+        try:
+            with open(path, encoding="utf-8") as f:
+                data = json.load(f)
+
+            for cit_data in data.get("citations", []):
+                all_citations.append(
+                    Citation(
+                        type=CitationType(cit_data["type"]),
+                        value=cit_data["value"],
+                        context=cit_data.get("context", ""),
+                    )
+                )
+        except Exception as e:
+            click.echo(f"Error loading {path}: {e}", err=True)
+            sys.exit(1)
+
+    if not all_citations:
+        click.echo("No citations found in input files")
+        return
+
+    click.echo(f"Loaded {len(all_citations)} citation(s)")
+
+    if dry_run:
+        click.echo("DRY RUN - No changes will be made")
+
+    # Push items
+    result = client.push_items(
+        all_citations, collection_key=collection, dry_run=dry_run
+    )
+
+    # Display results
+    if dry_run:
+        click.echo(f"\n✓ Would add: {len(result['new'])}")
+        click.echo(f"  Would skip (existing): {len(result['existing'])}")
+    else:
+        click.echo(f"\n✓ Added: {len(result['added'])}")
+        click.echo(f"  Skipped (existing): {len(result['skipped'])}")
+        click.echo(f"  Failed: {len(result['failed'])}")
+
+        if result["added"]:
+            click.echo("\nSuccessfully added:")
+            for cit in result["added"]:
+                click.echo(f"  • {cit.type.value}: {cit.value}")
+
+        if result["failed"]:
+            click.echo("\nFailed to add:")
+            for cit in result["failed"]:
+                click.echo(f"  • {cit.type.value}: {cit.value}")
 
 
 @main.command()
