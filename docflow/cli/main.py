@@ -42,8 +42,140 @@ def extract() -> None:
 
 @main.group()
 def convert() -> None:
-    """Convert between document formats."""
+    """Convert between document formats.
+
+    Uses pandoc for high-quality conversions.
+    Install pandoc: https://pandoc.org/installing.html
+    """
     pass
+
+
+@convert.command(name="docx-to-md")
+@click.argument("input_file", type=click.Path(exists=True))
+@click.option(
+    "--output",
+    "-o",
+    type=click.Path(),
+    help="Output file [default: same name with .md extension]",
+)
+@click.option(
+    "--extract-media",
+    type=click.Path(),
+    help="Extract images to this directory",
+)
+@click.option("--standalone", is_flag=True, help="Produce standalone markdown file")
+def docx_to_md(
+    input_file: str, output: str | None, extract_media: str | None, standalone: bool
+) -> None:
+    """Convert Word document to Markdown.
+
+    Uses pandoc for conversion. Preserves formatting, links, and can extract images.
+
+    Examples:
+        docflow convert docx-to-md manuscript.docx
+        docflow convert docx-to-md manuscript.docx -o output.md
+        docflow convert docx-to-md manuscript.docx --extract-media ./images
+    """
+    import shutil
+    import subprocess
+
+    # Check if pandoc is installed
+    if not shutil.which("pandoc"):
+        click.echo(
+            "Error: pandoc is not installed. Install it from https://pandoc.org/installing.html",
+            err=True,
+        )
+        sys.exit(1)
+
+    input_path = Path(input_file)
+    output_path = Path(output) if output else input_path.with_suffix(".md")
+
+    # Build pandoc command
+    cmd = ["pandoc", str(input_path), "-f", "docx", "-t", "markdown", "-o", str(output_path)]
+
+    if extract_media:
+        cmd.extend(["--extract-media", extract_media])
+
+    if standalone:
+        cmd.append("--standalone")
+
+    click.echo(f"Converting {input_path} to {output_path}")
+
+    try:
+        result = subprocess.run(cmd, capture_output=True, text=True, check=True)
+
+        click.echo(f"✓ Converted to: {output_path}")
+
+        if extract_media:
+            click.echo(f"  Images extracted to: {extract_media}")
+
+    except subprocess.CalledProcessError as e:
+        click.echo(f"Error during conversion: {e.stderr}", err=True)
+        sys.exit(1)
+    except Exception as e:
+        click.echo(f"Error: {e}", err=True)
+        sys.exit(1)
+
+
+@convert.command(name="md-to-docx")
+@click.argument("input_file", type=click.Path(exists=True))
+@click.option(
+    "--output",
+    "-o",
+    type=click.Path(),
+    help="Output file [default: same name with .docx extension]",
+)
+@click.option(
+    "--reference-doc",
+    type=click.Path(exists=True),
+    help="Reference .docx for styling",
+)
+def md_to_docx(input_file: str, output: str | None, reference_doc: str | None) -> None:
+    """Convert Markdown to Word document.
+
+    Uses pandoc for conversion. Can use a reference document for styling.
+
+    Examples:
+        docflow convert md-to-docx manuscript.md
+        docflow convert md-to-docx manuscript.md -o output.docx
+        docflow convert md-to-docx manuscript.md --reference-doc template.docx
+    """
+    import shutil
+    import subprocess
+
+    # Check if pandoc is installed
+    if not shutil.which("pandoc"):
+        click.echo(
+            "Error: pandoc is not installed. Install it from https://pandoc.org/installing.html",
+            err=True,
+        )
+        sys.exit(1)
+
+    input_path = Path(input_file)
+    output_path = Path(output) if output else input_path.with_suffix(".docx")
+
+    # Build pandoc command
+    cmd = ["pandoc", str(input_path), "-f", "markdown", "-t", "docx", "-o", str(output_path)]
+
+    if reference_doc:
+        cmd.extend(["--reference-doc", reference_doc])
+
+    click.echo(f"Converting {input_path} to {output_path}")
+
+    try:
+        result = subprocess.run(cmd, capture_output=True, text=True, check=True)
+
+        click.echo(f"✓ Converted to: {output_path}")
+
+        if reference_doc:
+            click.echo(f"  Using reference doc: {reference_doc}")
+
+    except subprocess.CalledProcessError as e:
+        click.echo(f"Error during conversion: {e.stderr}", err=True)
+        sys.exit(1)
+    except Exception as e:
+        click.echo(f"Error: {e}", err=True)
+        sys.exit(1)
 
 
 @main.group()
