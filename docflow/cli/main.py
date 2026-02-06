@@ -450,32 +450,132 @@ def push(
 
 
 @main.command()
+@click.option("--name", help="Project name", required=True)
 @click.option(
-    "--template",
-    type=click.Choice(["grant-nih-r01", "paper-nature", "blog-technical"]),
-    help="Template type",
+    "--gdrive-remote",
+    help="Google Drive rclone remote (e.g., 'gdrive:MyFolder/')",
 )
-@click.option("--name", help="Project name")
-@click.option("--interactive", "-i", is_flag=True, help="Interactive setup wizard")
+@click.option("--gdrive-local", default="gdrive/", help="Local sync directory")
+@click.option("--zotero-group-id", help="Zotero group ID")
+@click.option("--no-makefile", is_flag=True, help="Don't create Makefile")
 @click.argument("path", required=False, default=".")
-def init(template: str | None, name: str | None, interactive: bool, path: str) -> None:
-    """Initialize new project from template.
+def init(
+    name: str,
+    gdrive_remote: str | None,
+    gdrive_local: str,
+    zotero_group_id: str | None,
+    no_makefile: bool,
+    path: str,
+) -> None:
+    """Initialize docflow project with config and Makefile.
 
-    Example:
-        docflow init --template grant-nih-r01 --name "My Grant"
+    Creates .docflow/config.yaml and Makefile for automated workflow.
 
-    This will create:
-        .docflow/config.yaml
-        .docflow/prompts/grant-nih-r01.md
-        Makefile
-        README.md
+    Examples:
+        docflow init --name "My Paper"
+        docflow init --name "DANDI Paper" --gdrive-remote "gdrive:DANDI/"
+        docflow init --name "Grant" --zotero-group-id "12345"
+
+    This creates:
+        .docflow/config.yaml  - Project configuration
+        Makefile              - Automated workflow (sync, convert, extract)
+
+    Then run:
+        make          # Sync, convert to markdown, extract comments
+        make all      # Full workflow including Zotero check
     """
-    click.echo("Init functionality - coming soon!")
-    if template:
-        click.echo(f"Template: {template}")
-    if name:
-        click.echo(f"Project name: {name}")
-    click.echo(f"Path: {path}")
+    import os
+
+    project_path = Path(path)
+    docflow_dir = project_path / ".docflow"
+    config_file = docflow_dir / "config.yaml"
+    makefile = project_path / "Makefile"
+
+    # Create .docflow directory
+    docflow_dir.mkdir(parents=True, exist_ok=True)
+    click.echo(f"Created directory: {docflow_dir}")
+
+    # Generate config.yaml
+    config_content = f"""project:
+  name: "{name}"
+  type: "generic"
+  description: ""
+"""
+
+    if gdrive_remote:
+        config_content += f"""
+sync:
+  google_drive:
+    enabled: true
+    remote: "{gdrive_remote}"
+    local_path: "{gdrive_local}"
+    patterns:
+      - "*.docx"
+      - "!~$*.docx"  # Exclude temp files
+"""
+
+    if zotero_group_id:
+        config_content += f"""
+zotero:
+  mode: "group"
+  group_id: "{zotero_group_id}"
+  api_key_env: "ZOTERO_API_KEY"
+"""
+
+    config_content += """
+extract:
+  comments:
+    threading: true
+    output_format: "json"
+
+output:
+  logs:
+    level: "INFO"
+    file: ".docflow/cache/docflow.log"
+"""
+
+    with open(config_file, "w") as f:
+        f.write(config_content)
+    click.echo(f"Created config: {config_file}")
+
+    # Generate Makefile
+    if not no_makefile:
+        # Read template
+        template_path = Path(__file__).parent.parent / "templates" / "Makefile.template"
+        if not template_path.exists():
+            click.echo(
+                f"Warning: Makefile template not found at {template_path}", err=True
+            )
+        else:
+            with open(template_path) as f:
+                makefile_content = f.read()
+
+            # Substitute variables
+            makefile_content = makefile_content.replace(
+                "{project_name}", name
+            ).replace(
+                "{gdrive_remote}", gdrive_remote or "gdrive:MyFolder/"
+            ).replace(
+                "{gdrive_local}", gdrive_local
+            )
+
+            with open(makefile, "w") as f:
+                f.write(makefile_content)
+            click.echo(f"Created Makefile: {makefile}")
+
+    # Show next steps
+    click.echo("\n✓ Project initialized successfully!")
+    click.echo("\nNext steps:")
+    click.echo("1. Edit .docflow/config.yaml with your settings")
+    if gdrive_remote:
+        click.echo(f"2. Sync documents: make sync")
+        click.echo(f"3. Run workflow: make")
+    else:
+        click.echo("2. Configure Google Drive remote in .docflow/config.yaml")
+    if zotero_group_id:
+        click.echo("4. Set ZOTERO_API_KEY: export ZOTERO_API_KEY='your-key'")
+        click.echo("5. Check citations: make zotero-check")
+    click.echo("\nRun 'make help' to see all available targets.")
 
 
 if __name__ == "__main__":
