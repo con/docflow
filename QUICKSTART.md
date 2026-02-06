@@ -117,7 +117,43 @@ docflow zotero push --collection ABCD1234 manuscript_comments.json
 # 4. Deduplicates (skips existing items)
 ```
 
-### 3. Use as a Library (Advanced/Optional)
+### 3. Convert Documents (Word ↔ Markdown)
+
+Convert between formats for easier text editing:
+
+```bash
+# Convert Word to Markdown for editing
+docflow convert docx-to-md manuscript.docx
+# Creates: manuscript.md
+
+# Edit in your favorite text editor
+vim manuscript.md
+
+# Convert back to Word
+docflow convert md-to-docx manuscript.md
+# Creates: manuscript.docx
+
+# Extract images while converting
+docflow convert docx-to-md manuscript.docx --extract-media ./images
+
+# Use a reference doc for styling when converting to Word
+docflow convert md-to-docx manuscript.md --reference-doc template.docx
+```
+
+**Requires pandoc**: Install from https://pandoc.org/installing.html
+
+```bash
+# Install pandoc (Debian/Ubuntu)
+sudo apt install pandoc
+
+# Install pandoc (macOS)
+brew install pandoc
+
+# Install pandoc (conda)
+conda install -c conda-forge pandoc
+```
+
+### 4. Use as a Library (Advanced/Optional)
 
 For custom workflows, you can use docflow as a Python library:
 
@@ -206,6 +242,22 @@ docflow zotero check gdrive/*_comments.json
 
 # 5. Push to Zotero
 docflow zotero push gdrive/*_comments.json
+```
+
+### Workflow 2: Edit Word documents in Markdown
+
+```bash
+# 1. Convert Word to Markdown for easier editing
+docflow convert docx-to-md manuscript.docx
+
+# 2. Edit the Markdown file
+vim manuscript.md
+
+# 3. Convert back to Word
+docflow convert md-to-docx manuscript.md
+
+# 4. (Optional) Use a reference document for consistent styling
+docflow convert md-to-docx manuscript.md --reference-doc template.docx
 ```
 
 ### Workflow 2: Find all citations in comments

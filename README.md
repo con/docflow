@@ -67,17 +67,18 @@ pip install docflow
 
 ### ✅ Fully Implemented
 
-- **CLI Commands**: `extract comments`, `zotero check`, `zotero push`
+- **CLI Commands**: `extract comments`, `zotero check/push`, `convert docx-to-md/md-to-docx`
 - **Configuration System**: Pydantic validation, document-type defaults
 - **Citation Extraction**: DOI, arXiv, PMID, bioRxiv, URLs with normalization
 - **Word Comment Extraction**: Threading, automatic citation detection
 - **Zotero Integration**: Deduplication, CrossRef metadata fetching
-- **Test Coverage**: 99 tests passing, 91.57% coverage
+- **Document Conversion**: Word ↔ Markdown (via pandoc)
+- **Test Coverage**: 104 tests passing, 77% coverage
 
 ### 🚧 Coming Soon
 
 - `docflow init` - Project initialization with templates
-- `docflow convert` - Format conversion (docx ↔ md ↔ tex ↔ html)
+- Additional conversions: md ↔ tex ↔ html
 - `docflow sync` - Google Drive and Overleaf sync
 - Google Docs API integration
 - BibTeX export command
@@ -96,6 +97,21 @@ docflow extract comments --threading gdrive/*.docx
 # Highlight specific comments
 docflow extract comments --alert "@reviewer" research-strategy.docx
 ```
+
+### Convert between formats
+
+```bash
+# Convert Word to Markdown for editing
+docflow convert docx-to-md manuscript.docx
+
+# Convert Markdown back to Word
+docflow convert md-to-docx manuscript.md
+
+# Extract images while converting
+docflow convert docx-to-md manuscript.docx --extract-media ./images
+```
+
+Requires [pandoc](https://pandoc.org/installing.html).
 
 ### Manage citations with Zotero
 
