@@ -147,6 +147,7 @@ $ ls -l out
 4. **6c83ce3** - Fix: Handle single file sync (SUPERSEDED by e9620d2)
 5. **15ecd4c** - Test: Add Makefile sync target validation tests
 6. **e9620d2** - Refactor: Simplify Makefile sync (rclone sync works for files too!)
+7. **f7187e1** - Fix: Makefile directory creation and default goal
 
 ## Configuration Examples
 
@@ -216,6 +217,62 @@ docflow init --name "My Project" --build-system script
 ```
 
 See planning document from Plan agent for full implementation details.
+
+## Additional Fixes (2026-02-07 Evening)
+
+### Problem 3: Default Goal and Directory Creation
+**Reported by**: User testing discovered two additional issues
+
+**Issue 3a: Wrong default goal**
+```bash
+$ rm converted/*
+$ make
+make: 'converted' is up to date.
+```
+
+The `.DEFAULT_GOAL` was set to `converted` (first non-PHONY target) instead of `default`.
+
+**Fix**: Added `.DEFAULT_GOAL := default` to Makefile template
+
+**Issue 3b: Directory dependency blocks rebuilds**
+```makefile
+# BROKEN - converted directory timestamp affects rebuilds
+md: converted $(MD_FILES)
+tsv: converted $(TSV_FILES)
+```
+
+The `converted` directory was a regular prerequisite, so its timestamp affected rebuild decisions.
+
+**Fix**: Use order-only prerequisites (`| converted`)
+```makefile
+# FIXED - directory created but timestamp ignored
+md: $(MD_FILES)
+tsv: $(TSV_FILES)
+
+converted/%.tsv: gdrive/%.xlsx | converted
+	docflow convert xlsx-to-tsv "$<" -o "$@"
+```
+
+### Problem 4: Fundamental Make Limitation with Spaces
+**Cannot be fixed in Make**
+
+Make's `$(wildcard)` function fundamentally cannot find files with spaces:
+```makefile
+XLSX_FILES := $(wildcard gdrive/*.xlsx)  # Won't find "My File.xlsx"
+```
+
+Even if it could, Make uses whitespace as list delimiters, so:
+```makefile
+# This gets split into multiple words:
+XLSX_FILES := gdrive/Priority datasets - Meta x Dartmouth.xlsx
+# Becomes: gdrive/Priority datasets - Meta x Dartmouth.xlsx
+# Make sees: gdrive/Priority, datasets, -, Meta, x, Dartmouth.xlsx
+```
+
+**Documented workarounds**:
+1. Use CLI directly: `docflow convert xlsx-to-tsv "gdrive/My File.xlsx"`
+2. Create symlink without spaces: `ln -s "My File.xlsx" my-file.xlsx`
+3. Use alternative build systems (Coming soon: Just, Task, bash script)
 
 ## Remaining Work
 
