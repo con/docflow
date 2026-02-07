@@ -8,6 +8,7 @@ import click
 
 from docflow import __version__
 from docflow.config import get_zotero_api_key, load_config
+from docflow.convert.spreadsheet import convert_spreadsheet, extract_citations_from_spreadsheet, read_spreadsheet
 from docflow.extract.citations import Citation, CitationType
 from docflow.extract.docx import extract_comments_from_docx, format_comments_as_json
 from docflow.integrations.zotero import ZoteroClient
@@ -176,6 +177,150 @@ def md_to_docx(input_file: str, output: str | None, reference_doc: str | None) -
     except Exception as e:
         click.echo(f"Error: {e}", err=True)
         sys.exit(1)
+
+
+@convert.command(name="xlsx-to-tsv")
+@click.argument("input_file", type=click.Path(exists=True))
+@click.option(
+    "--output",
+    "-o",
+    type=click.Path(),
+    help="Output file [default: converted/<name>.tsv]",
+)
+@click.option(
+    "--citation-columns",
+    multiple=True,
+    help="Columns to scan for citations (can specify multiple times)",
+)
+@click.option("--no-citations", is_flag=True, help="Skip citation extraction")
+@click.option("--format", "-f", type=click.Choice(["tsv", "csv"]), default="tsv")
+@click.pass_context
+def xlsx_to_tsv(
+    ctx: click.Context,
+    input_file: str,
+    output: str | None,
+    citation_columns: tuple[str, ...],
+    no_citations: bool,
+    format: str,
+) -> None:
+    """Convert Excel/Sheets to TSV/CSV with citation extraction.
+
+    Converts spreadsheets to TSV (or CSV) format for version control and analysis.
+    Automatically extracts citations from specified columns (DOI, arXiv, PMID, URLs).
+
+    Examples:
+        docflow convert xlsx-to-tsv data.xlsx
+        docflow convert xlsx-to-tsv data.xlsx --citation-columns publication_url
+        docflow convert xlsx-to-tsv data.xlsx -o output.tsv --format csv
+    """
+    input_path = Path(input_file)
+
+    # Determine output path
+    if output:
+        output_path = Path(output)
+    else:
+        # Default: converted/<name>.tsv
+        converted_dir = Path("converted")
+        converted_dir.mkdir(exist_ok=True)
+        output_path = converted_dir / input_path.with_suffix(f".{format}").name
+
+    click.echo(f"Converting {input_path} to {output_path}")
+
+    try:
+        # Convert spreadsheet
+        citation_cols = list(citation_columns) if citation_columns else None
+        spreadsheet = convert_spreadsheet(
+            input_path,
+            output_path,
+            output_format=format,
+            extract_citations_flag=not no_citations,
+            citation_columns=citation_cols,
+        )
+
+        click.echo(f"✓ Converted {len(spreadsheet.data)} rows to: {output_path}")
+
+        if not no_citations and spreadsheet.citations:
+            click.echo(f"  Extracted {len(spreadsheet.citations)} citation(s)")
+
+            # Save citations to JSON
+            citations_path = output_path.with_name(
+                f"{output_path.stem}_citations.json"
+            )
+            citations_data = {
+                "source_file": str(input_path),
+                "citations": [c.to_dict() for c in spreadsheet.citations],
+            }
+            with open(citations_path, "w", encoding="utf-8") as f:
+                json.dump(citations_data, f, indent=2, ensure_ascii=False)
+
+            click.echo(f"  Saved citations to: {citations_path}")
+
+    except FileNotFoundError as e:
+        click.echo(f"Error: {e}", err=True)
+        sys.exit(1)
+    except ValueError as e:
+        click.echo(f"Error: {e}", err=True)
+        sys.exit(1)
+    except Exception as e:
+        click.echo(f"Error converting spreadsheet: {e}", err=True)
+        sys.exit(1)
+
+
+@extract.command(name="spreadsheet-citations")
+@click.argument("files", nargs=-1, type=click.Path(exists=True), required=True)
+@click.option(
+    "--columns",
+    multiple=True,
+    help="Columns to scan for citations (can specify multiple times)",
+)
+def spreadsheet_citations(files: tuple[str, ...], columns: tuple[str, ...]) -> None:
+    """Extract citations from spreadsheet columns.
+
+    Scans specified columns (or default columns) for DOIs, URLs, PMIDs, arXiv IDs.
+    Saves citations to <filename>_citations.json.
+
+    Default columns: publication_url, doi, url, pmid, reference
+
+    Examples:
+        docflow extract spreadsheet-citations data.xlsx
+        docflow extract spreadsheet-citations data.xlsx --columns publication_url
+        docflow extract spreadsheet-citations *.xlsx --columns doi --columns url
+    """
+    citation_cols = list(columns) if columns else None
+
+    for file_path in files:
+        path = Path(file_path)
+
+        click.echo(f"Processing: {path}")
+
+        try:
+            # Read spreadsheet
+            spreadsheet = read_spreadsheet(path)
+
+            # Extract citations
+            citations = extract_citations_from_spreadsheet(spreadsheet, citation_cols)
+
+            if not citations:
+                click.echo(f"  No citations found")
+                continue
+
+            click.echo(f"  Found {len(citations)} citation(s)")
+
+            # Save to JSON
+            output_path = path.with_name(f"{path.stem}_citations.json")
+            citations_data = {
+                "source_file": str(path),
+                "citations": [c.to_dict() for c in citations],
+            }
+
+            with open(output_path, "w", encoding="utf-8") as f:
+                json.dump(citations_data, f, indent=2, ensure_ascii=False)
+
+            click.echo(f"  Saved to: {output_path}")
+
+        except Exception as e:
+            click.echo(f"Error processing {path}: {e}", err=True)
+            sys.exit(1)
 
 
 @main.group()

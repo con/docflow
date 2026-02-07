@@ -257,6 +257,38 @@ class LogsConfig(BaseModel):
         return v.upper()
 
 
+class SpreadsheetConfig(BaseModel):
+    """Spreadsheet conversion configuration."""
+
+    output_format: str = Field(
+        default="tsv", description="Output format: tsv, csv, json"
+    )
+    citation_columns: list[str] = Field(
+        default_factory=lambda: ["publication_url", "doi", "url", "pmid", "reference"],
+        description="Columns to scan for citations",
+    )
+
+    @field_validator("output_format")
+    @classmethod
+    def validate_format(cls, v: str) -> str:
+        """Validate output format."""
+        if v not in ["tsv", "csv", "json"]:
+            raise ValueError("output_format must be 'tsv', 'csv', or 'json'")
+        return v
+
+
+class ConvertConfig(BaseModel):
+    """Conversion settings."""
+
+    output_dir: str = Field(
+        default="converted/", description="Directory for converted files"
+    )
+    spreadsheets: SpreadsheetConfig = Field(
+        default_factory=lambda: SpreadsheetConfig(),
+        description="Spreadsheet conversion settings",
+    )
+
+
 class OutputConfig(BaseModel):
     """Output configuration."""
 
@@ -280,6 +312,9 @@ class DocflowConfig(BaseModel):
     ai: AIConfig = Field(default_factory=lambda: AIConfig(), description="AI assistance settings")
     metadata: MetadataConfig = Field(
         default_factory=lambda: MetadataConfig(), description="Document metadata settings"
+    )
+    convert: ConvertConfig = Field(
+        default_factory=lambda: ConvertConfig(), description="Conversion settings"
     )
     output: OutputConfig = Field(
         default_factory=lambda: OutputConfig(), description="Output settings"
