@@ -23,7 +23,7 @@ Shell splits on spaces:
 rclone sync --drive-shared-with-me "$(GDRIVE_REMOTE)" "$(GDRIVE_LOCAL)"
 ```
 
-### Problem 2: Assumed Directory (Not Single Files)
+### Problem 2: Missing --drive-shared-with-me Flag
 **Reported by**: User testing actual sync
 
 ```bash
@@ -32,23 +32,35 @@ ERROR: Google drive root 'Priority datasets - Meta x Dartmouth':
   error reading source root directory: directory not found
 ```
 
-The workflow assumed GDRIVE_REMOTE is always a directory, but user had a **single file**:
+User discovered the file was shared:
 ```bash
 $ rclone ls --drive-shared-with-me 'gdrive:' | grep Meta
        -1 Priority datasets - Meta x Dartmouth.xlsx
 ```
 
-**Fixed**: Auto-detect file vs directory
+User's brilliant insight: **rclone sync works for BOTH files AND directories!**
+
+```bash
+# WITHOUT --drive-shared-with-me: FAILS
+$ rclone sync 'gdrive:Priority datasets - Meta x Dartmouth.xlsx' out/
+ERROR: directory not found
+
+# WITH --drive-shared-with-me: WORKS!
+$ rclone sync --drive-shared-with-me 'gdrive:Priority datasets - Meta x Dartmouth.xlsx' out/
+✓ Success!
+```
+
+**Fixed**: Keep it simple - one command for everything
 ```makefile
 sync:
-	@if echo "$(GDRIVE_REMOTE)" | grep -qE '\.(docx|xlsx|xlsm|doc|xls)$$'; then \
-		echo "Detected file: $(GDRIVE_REMOTE)"; \
-		rclone copy --drive-shared-with-me "$(GDRIVE_REMOTE)" "$(GDRIVE_LOCAL)" -v; \
-	else \
-		echo "Detected directory: $(GDRIVE_REMOTE)"; \
-		rclone sync --drive-shared-with-me "$(GDRIVE_REMOTE)" "$(GDRIVE_LOCAL)"; \
-	fi
+	@echo "Syncing from Google Drive..."
+	rclone sync --drive-shared-with-me "$(GDRIVE_REMOTE)" "$(GDRIVE_LOCAL)"
+	@echo "✓ Sync complete"
 ```
+
+No file detection needed! Use trailing `/` convention:
+- File: `gdrive:My File.xlsx`
+- Directory: `gdrive:My Folder/`
 
 ### Problem 3: Make Pattern Rules Can't Handle Spaces
 **Still limited but documented**
@@ -76,17 +88,16 @@ This is a fundamental Make limitation. **Workaround documented**:
 - test_makefile_template_quotes_variables
 - test_makefile_template_has_shellcheck_safe_commands
 
-### Fix 2: File vs Directory Detection (Commit 6c83ce3)
-- Auto-detect by file extension (.docx, .xlsx, .xlsm, .doc, .xls)
-- Use `rclone copy` for files
-- Use `rclone sync` for directories
-- Add configuration documentation in header
-- Show detection in output
+### Fix 2: Simplified Sync (Commit e9620d2)
+- Remove unnecessary file vs directory detection
+- Use single `rclone sync` command (works for both!)
+- Document trailing `/` convention for directories
+- Keep it simple and maintainable
 
 **Tests**: 4 tests in `test_makefile_sync.py`
-- test_makefile_detects_file_extensions
-- test_makefile_explains_file_vs_directory_sync
-- test_makefile_sync_logic_order
+- test_makefile_sync_uses_rclone_sync
+- test_makefile_documents_file_and_directory_sync
+- test_makefile_sync_is_simple
 - test_makefile_quotes_sync_variables
 
 ### Fix 3: Documentation (Commit d98b89f, 8bc388b)
@@ -107,21 +118,17 @@ Usage: rclone sync source:path dest:path [flags]
 
 ### After Fixes
 ```bash
-# Works with spaces in filenames
+# Works with spaces in filenames - simple and clean!
 $ make -n sync
 echo "Syncing from Google Drive..."
-if echo "gdrive:Priority datasets - Meta x Dartmouth.xlsx" | grep -qE '\.(docx|xlsx|xlsm|doc|xls)$'; then
-	echo "Detected file: gdrive:Priority datasets - Meta x Dartmouth.xlsx";
-	rclone copy --drive-shared-with-me "gdrive:Priority datasets - Meta x Dartmouth.xlsx" "gdrive/" -v;
-else
-	echo "Detected directory: gdrive:Priority datasets - Meta x Dartmouth.xlsx";
-	rclone sync --drive-shared-with-me "gdrive:Priority datasets - Meta x Dartmouth.xlsx" "gdrive/";
-fi
+rclone sync --drive-shared-with-me "gdrive:Priority datasets - Meta x Dartmouth.xlsx" "gdrive/"
 echo "✓ Sync complete"
 
-# Correctly detects file and uses rclone copy
-Detected file: gdrive:Priority datasets - Meta x Dartmouth.xlsx
-rclone copy --drive-shared-with-me "gdrive:Priority datasets - Meta x Dartmouth.xlsx" "gdrive/" -v
+# User verified this works:
+$ rclone sync --drive-shared-with-me 'gdrive:Priority datasets - Meta x Dartmouth.xlsx' out/
+$ ls -l out
+-rw-rw-r-- 1 yoh yoh 49547 Feb  7 04:01 Priority\ datasets\ -\ Meta\ x\ Dartmouth.xlsx
+✓ Success!
 ```
 
 ## Test Coverage
@@ -137,8 +144,9 @@ rclone copy --drive-shared-with-me "gdrive:Priority datasets - Meta x Dartmouth.
 1. **6bd5449** - Fix: Properly quote Makefile variables to handle spaces in paths
 2. **d98b89f** - Test: Add Makefile template validation tests
 3. **8bc388b** - Docs: Add Makefile shell safety documentation
-4. **6c83ce3** - Fix: Handle single file sync in Makefile (not just directories)
+4. **6c83ce3** - Fix: Handle single file sync (SUPERSEDED by e9620d2)
 5. **15ecd4c** - Test: Add Makefile sync target validation tests
+6. **e9620d2** - Refactor: Simplify Makefile sync (rclone sync works for files too!)
 
 ## Configuration Examples
 
