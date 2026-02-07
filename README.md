@@ -19,6 +19,7 @@
 ### 🔍 Metadata Extraction
 - Extract comments from Word documents (.docx) with threading support
 - Parse citations (DOI, arXiv, PMID, bioRxiv) from comment text
+- Extract citations from spreadsheet columns (Excel/Google Sheets)
 - Extract track changes and TODO comments
 - Support for Google Docs via Drive API
 
@@ -29,7 +30,8 @@
 - Batch operations for efficiency
 
 ### 🔄 Format Conversion
-- Word → Markdown → LaTeX → HTML
+- Word ↔ Markdown (via pandoc)
+- Excel/Sheets → TSV/CSV with citation extraction
 - Preserve metadata during conversion
 - Customizable templates
 
@@ -68,13 +70,14 @@ pip install docflow
 ### ✅ Fully Implemented
 
 - **Automated Workflow**: `docflow init` + Makefile generation
-- **CLI Commands**: `extract comments`, `zotero check/push`, `convert docx-to-md/md-to-docx`, `init`
+- **CLI Commands**: `extract comments/spreadsheet-citations`, `zotero check/push`, `convert docx-to-md/md-to-docx/xlsx-to-tsv`, `init`
 - **Configuration System**: Pydantic validation, document-type defaults
 - **Citation Extraction**: DOI, arXiv, PMID, bioRxiv, URLs with normalization
 - **Word Comment Extraction**: Threading, automatic citation detection
+- **Spreadsheet Processing**: Excel/Sheets → TSV/CSV with citation extraction
 - **Zotero Integration**: Deduplication, CrossRef metadata fetching
-- **Document Conversion**: Word ↔ Markdown (via pandoc)
-- **Test Coverage**: 110 tests passing, 78.5% coverage
+- **Document Conversion**: Word ↔ Markdown (via pandoc), Excel → TSV/CSV
+- **Test Coverage**: 135 tests passing, 76.7% coverage
 
 ### 🚧 Coming Soon
 
@@ -103,8 +106,8 @@ make all      # Full workflow + Zotero check
 
 The Makefile automates:
 - **Sync** from Google Drive (rclone)
-- **Convert** .docx → .md (pandoc)
-- **Extract** comments with citations
+- **Convert** .docx → .md and .xlsx → .tsv
+- **Extract** comments and spreadsheet citations
 - **Push** citations to Zotero
 
 ### Manual CLI Commands
@@ -138,6 +141,18 @@ docflow convert docx-to-md manuscript.docx --extract-media ./images
 ```
 
 Requires [pandoc](https://pandoc.org/installing.html).
+
+### Process spreadsheets
+
+```bash
+# Convert Excel/Sheets to TSV with citation extraction
+docflow convert xlsx-to-tsv datasets.xlsx
+# Creates: converted/datasets.tsv
+#          converted/datasets_citations.json
+
+# Extract citations from specific columns
+docflow extract spreadsheet-citations datasets.xlsx --columns publication_url doi
+```
 
 ### Manage citations with Zotero
 

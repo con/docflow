@@ -29,6 +29,7 @@ make all
 # Individual targets:
 make sync           # Sync from Google Drive
 make md             # Convert .docx to .md
+make tsv            # Convert .xlsx to .tsv
 make comments       # Extract comments
 make zotero-check   # Check citations (dry-run)
 make zotero-push    # Push to Zotero
@@ -199,7 +200,63 @@ brew install pandoc
 conda install -c conda-forge pandoc
 ```
 
-### 4. Use as a Library (Advanced/Optional)
+### 4. Process Spreadsheets
+
+Convert Excel/Google Sheets to TSV/CSV and extract citations from columns:
+
+```bash
+# Convert spreadsheet to TSV with citation extraction
+docflow convert xlsx-to-tsv data.xlsx
+# Creates: converted/data.tsv
+#          converted/data_citations.json
+
+# Specify columns to scan for citations
+docflow convert xlsx-to-tsv data.xlsx --citation-columns publication_url doi
+
+# Convert to CSV instead of TSV
+docflow convert xlsx-to-tsv data.xlsx --format csv
+
+# Skip citation extraction
+docflow convert xlsx-to-tsv data.xlsx --no-citations
+
+# Extract citations only (no conversion)
+docflow extract spreadsheet-citations data.xlsx
+# Creates: converted/data_citations.json
+```
+
+**Automated workflow with Makefile:**
+```bash
+# 1. Initialize project with spreadsheet support
+docflow init --name "My Dataset" \
+  --gdrive-remote "gdrive:My Spreadsheets/"
+
+# 2. Run automated workflow
+make              # Sync, convert .xlsx to .tsv, extract citations
+make tsv          # Just convert spreadsheets
+make zotero-push  # Push all citations to Zotero
+```
+
+**Supported citation formats in spreadsheet cells:**
+- DOI: `10.1038/nature12345` or `https://doi.org/10.1038/nature12345`
+- arXiv: `arXiv:2301.12345`
+- PubMed: `PMID:12345678`
+- bioRxiv: `10.1101/2024.01.15.123456`
+- URLs: `https://example.com/paper`
+
+**Default citation columns:**
+- `publication_url`
+- `doi`
+- `url`
+- `pmid`
+- `reference`
+
+**Recommended for analysis:** Use [visidata](https://www.visidata.org/) to explore TSV files:
+```bash
+pip install visidata
+vd converted/data.tsv
+```
+
+### 5. Use as a Library (Advanced/Optional)
 
 For custom workflows, you can use docflow as a Python library:
 
@@ -306,7 +363,30 @@ docflow convert md-to-docx manuscript.md
 docflow convert md-to-docx manuscript.md --reference-doc template.docx
 ```
 
-### Workflow 2: Find all citations in comments
+### Workflow 3: Process spreadsheets with citations
+
+```bash
+# 1. Sync Google Sheets as .xlsx (using rclone)
+rclone sync "gdrive:My Datasets/" ./gdrive/
+
+# 2. Convert spreadsheets to TSV
+docflow convert xlsx-to-tsv gdrive/*.xlsx
+
+# 3. All outputs go to converted/ directory
+ls converted/
+# datasets.tsv
+# datasets_citations.json
+
+# 4. Analyze data with visidata
+vd converted/datasets.tsv
+
+# 5. Push citations to Zotero
+docflow zotero push converted/*_citations.json
+```
+
+**Note:** Converted files go to `converted/` directory to keep `gdrive/` clean for syncing.
+
+### Workflow 4: Find all citations in comments
 
 ```python
 from pathlib import Path
