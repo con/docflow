@@ -7,11 +7,15 @@
 #   rclone sync works for both files and directories.
 #
 # NOTE: This Makefile properly quotes shell command arguments, but Make's
-# pattern rules (%.docx, *.xlsx wildcards) may have issues if filenames
-# contain spaces. For files with spaces, use CLI commands directly:
-#   docflow convert xlsx-to-tsv "My File.xlsx"
+# pattern rules (%.docx, *.xlsx wildcards) CANNOT handle spaces in filenames.
+# For files with spaces, use CLI commands directly:
+#   docflow convert xlsx-to-tsv "gdrive/My File.xlsx" -o "converted/My File.tsv"
+#
+# The $(wildcard) function will NOT find files with spaces, so pattern rules
+# won't match them. This is a fundamental Make limitation.
 #
 .PHONY: sync md tsv comments zotero-check zotero-push all clean default help
+.DEFAULT_GOAL := default
 
 # Configuration
 GDRIVE_REMOTE := {gdrive_remote}
@@ -25,15 +29,15 @@ TSV_FILES := $(patsubst {gdrive_local}%.xlsx,converted/%.tsv,$(XLSX_FILES))
 COMMENT_FILES := $(patsubst {gdrive_local}%.docx,converted/%_comments.json,$(DOCX_FILES))
 CITATION_FILES := $(patsubst {gdrive_local}%.xlsx,converted/%_citations.json,$(XLSX_FILES))
 
-# Ensure converted directory exists
+# Ensure converted directory exists (order-only prerequisite)
 converted:
 	@mkdir -p converted
 
 # Default: sync from Google Drive, convert all files, extract comments and citations
-default: sync converted md tsv comments
+default: sync md tsv comments
 
 # Complete workflow including Zotero check
-all: sync converted md tsv comments zotero-check
+all: sync md tsv comments zotero-check
 
 # Sync documents from Google Drive using rclone
 # Works for both files and directories (use trailing / for directories)
@@ -43,26 +47,26 @@ sync:
 	@echo "✓ Sync complete"
 
 # Convert all .docx files to Markdown (requires pandoc)
-md: converted $(MD_FILES)
+md: $(MD_FILES)
 
 # Convert all .xlsx files to TSV
-tsv: converted $(TSV_FILES)
+tsv: $(TSV_FILES)
 
 # Pattern rule for .docx to .md conversion
-converted/%.md: {gdrive_local}%.docx
+converted/%.md: {gdrive_local}%.docx | converted
 	@echo "Converting $< to $@..."
 	docflow convert docx-to-md "$<" -o "$@"
 
 # Pattern rule for .xlsx to .tsv conversion
-converted/%.tsv: {gdrive_local}%.xlsx
+converted/%.tsv: {gdrive_local}%.xlsx | converted
 	@echo "Converting $< to $@..."
 	docflow convert xlsx-to-tsv "$<" -o "$@"
 
 # Extract comments from all .docx files
-comments: converted $(COMMENT_FILES)
+comments: $(COMMENT_FILES)
 
 # Pattern rule for comment extraction
-converted/%_comments.json: {gdrive_local}%.docx
+converted/%_comments.json: {gdrive_local}%.docx | converted
 	@echo "Extracting comments from $<..."
 	docflow extract comments "$<"
 	@mv "{gdrive_local}$*_comments.json" converted/ 2>/dev/null || true
