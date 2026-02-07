@@ -1,0 +1,64 @@
+"""Tests for Makefile template generation and shell command safety."""
+
+import subprocess
+from pathlib import Path
+
+import pytest
+
+
+@pytest.mark.ai_generated
+def test_makefile_shell_commands_pass_shellcheck() -> None:
+    """Test that Makefile shell commands pass shellcheck validation."""
+    test_script = Path(__file__).parent / "test_makefile_shell.sh"
+    assert test_script.exists(), "test_makefile_shell.sh not found"
+
+    result = subprocess.run(
+        ["bash", str(test_script)],
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+
+    assert result.returncode == 0, f"Shellcheck validation failed:\n{result.stdout}\n{result.stderr}"
+    assert "✓ All shell commands pass shellcheck validation" in result.stdout
+
+
+@pytest.mark.ai_generated
+def test_makefile_template_quotes_variables() -> None:
+    """Test that Makefile template properly quotes variables in shell commands."""
+    template_path = Path(__file__).parent.parent / "docflow" / "templates" / "Makefile.template"
+    content = template_path.read_text()
+
+    # Check that critical variables are quoted
+    assert '"$(GDRIVE_REMOTE)"' in content, "GDRIVE_REMOTE not quoted in Makefile template"
+    assert '"$(GDRIVE_LOCAL)"' in content, "GDRIVE_LOCAL not quoted in Makefile template"
+
+    # Check for the warning comment about spaces
+    assert "pattern rules" in content.lower(), "Missing warning about pattern rule limitations"
+    assert "spaces" in content.lower(), "Missing warning about spaces in filenames"
+
+
+@pytest.mark.ai_generated
+def test_makefile_template_has_shellcheck_safe_commands() -> None:
+    """Test that Makefile template uses shellcheck-safe command patterns."""
+    template_path = Path(__file__).parent.parent / "docflow" / "templates" / "Makefile.template"
+    content = template_path.read_text()
+
+    # Check for common shellcheck issues that should NOT be present
+
+    # Should NOT have unquoted $@ or $< (automatic variables should be quoted)
+    # Note: $@ and $< in echo statements are OK, but in actual commands should be quoted
+    lines = content.split('\n')
+    for i, line in enumerate(lines, 1):
+        if line.strip().startswith('#'):
+            continue  # Skip comments
+        if 'docflow' in line or 'mv' in line or 'rclone' in line:
+            # These are actual commands that should have quoted arguments
+            if ' $<' in line and '"$<"' not in line:
+                pytest.fail(f"Line {i}: Unquoted $< in command: {line}")
+            if ' $@' in line and '"$@"' not in line and 'echo' not in line:
+                pytest.fail(f"Line {i}: Unquoted $@ in command: {line}")
+
+    # Should use 'if [ -z "$VAR" ]' not 'if [ -z $VAR ]'
+    if '[ -z $$' in content and '[ -z "$$' not in content:
+        pytest.fail("Environment variable check should quote variables: [ -z \"$$VAR\" ]")
