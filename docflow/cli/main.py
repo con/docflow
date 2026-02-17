@@ -615,6 +615,8 @@ def init(
     """Initialize docflow project with config and Makefile.
 
     Creates .docflow/config.yaml and Makefile for automated workflow.
+    If the target directory is not already a git repo, runs:
+        datalad create -c text2git <path>
 
     Examples:
         docflow init --name "My Paper"
@@ -624,21 +626,85 @@ def init(
     This creates:
         .docflow/config.yaml  - Project configuration
         Makefile              - Automated workflow (sync, convert, extract)
+        .gitignore            - Ignore generated/cache files
 
     Then run:
         make          # Sync, convert to markdown, extract comments
         make all      # Full workflow including Zotero check
     """
-    import os
+    import subprocess
 
     project_path = Path(path)
     docflow_dir = project_path / ".docflow"
     config_file = docflow_dir / "config.yaml"
     makefile = project_path / "Makefile"
 
+    # Run datalad create if not already a git repo
+    if not (project_path / ".git").exists():
+        try:
+            subprocess.run(
+                ["datalad", "create", "-c", "text2git", str(project_path)],
+                check=True,
+            )
+            click.echo(f"Initialized datalad dataset: {project_path}")
+        except FileNotFoundError:
+            click.echo(
+                "Warning: datalad not found - skipping dataset creation. "
+                "Install with: pip install datalad",
+                err=True,
+            )
+        except subprocess.CalledProcessError as e:
+            click.echo(f"Warning: datalad create failed: {e}", err=True)
+
     # Create .docflow directory
     docflow_dir.mkdir(parents=True, exist_ok=True)
     click.echo(f"Created directory: {docflow_dir}")
+
+    # Create .gitignore
+    gitignore = project_path / ".gitignore"
+    if not gitignore.exists():
+        gitignore_content = """\
+# Snakemake working directory
+.snakemake/
+
+# Snakemake sync markers
+*.done
+
+# docflow cache
+.docflow/cache/
+
+# Files synced from Google Drive (large binaries)
+gdrive/
+
+# Generated files (reproducible from sources)
+converted/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venvs/
+
+# OS junk
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Editor junk
+*~
+*.swp
+*.swo
+.idea/
+.vscode/
+
+# Temporary files
+*.tmp
+*.bak
+*.orig
+"""
+        gitignore.write_text(gitignore_content)
+        click.echo(f"Created .gitignore: {gitignore}")
 
     # Generate config.yaml
     config_content = f"""project:
@@ -713,8 +779,8 @@ output:
     click.echo("\nNext steps:")
     click.echo("1. Edit .docflow/config.yaml with your settings")
     if gdrive_remote:
-        click.echo(f"2. Sync documents: make sync")
-        click.echo(f"3. Run workflow: make")
+        click.echo("2. Sync documents: make sync")
+        click.echo("3. Run workflow: make")
     else:
         click.echo("2. Configure Google Drive remote in .docflow/config.yaml")
     if zotero_group_id:
