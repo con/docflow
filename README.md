@@ -46,7 +46,7 @@
 ### From source (development)
 
 ```bash
-git clone https://github.com/yarikoptic/docflow.git
+git clone https://github.com/con/docflow.git
 cd docflow
 uv venv
 source .venv/bin/activate
@@ -248,7 +248,7 @@ docflow meta seo-check blog-post.md
 
 ```bash
 # Clone repository
-git clone https://github.com/yarikoptic/docflow.git
+git clone https://github.com/con/docflow.git
 cd docflow
 
 # Set up virtual environment with uv
@@ -327,7 +327,7 @@ If you use `docflow` in your research, please cite:
   author = {Halchenko, Yaroslav O.},
   title = {docflow: Scholarly document workflow automation},
   year = {2026},
-  url = {https://github.com/yarikoptic/docflow}
+  url = {https://github.com/con/docflow}
 }
 ```
 
@@ -345,5 +345,5 @@ This project follows the [LAD (LLM-Assisted Development)](https://github.com/chr
 ## Support
 
 - Documentation: [https://docflow.readthedocs.io](https://docflow.readthedocs.io)
-- Issues: [https://github.com/yarikoptic/docflow/issues](https://github.com/yarikoptic/docflow/issues)
-- Discussions: [https://github.com/yarikoptic/docflow/discussions](https://github.com/yarikoptic/docflow/discussions)
+- Issues: [https://github.com/con/docflow/issues](https://github.com/con/docflow/issues)
+- Discussions: [https://github.com/con/docflow/discussions](https://github.com/con/docflow/discussions)
