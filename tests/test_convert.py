@@ -1,5 +1,8 @@
 """Tests for document conversion CLI."""
 
+import re
+
+import pytest
 from click.testing import CliRunner
 
 from docflow.cli.main import main
@@ -54,3 +57,43 @@ def test_docx_to_md_no_pandoc(tmp_path) -> None:
     assert result.exit_code != 0
     # Should mention pandoc error or conversion error
     assert "pandoc" in result.output.lower() or "error" in result.output.lower()
+
+
+@pytest.mark.ai_generated
+class TestPostProcessUnescaping:
+    """Test the post-processing step that removes pandoc's spurious backslash escapes."""
+
+    @staticmethod
+    def _unescape(text: str) -> str:
+        """Apply the same unescape logic used in docx_to_md post-processing."""
+        text = text.replace("\\'", "'")
+        text = text.replace('\\"', '"')
+        # Order matters: longest pattern first
+        text = re.sub(r"\\-\\-\\-", "---", text)
+        text = re.sub(r"\\-\\--", "---", text)
+        text = text.replace("\\--", "--")
+        return text
+
+    def test_escaped_apostrophes(self) -> None:
+        assert self._unescape(r"TRD3\'s architecture") == "TRD3's architecture"
+
+    def test_escaped_quotes(self) -> None:
+        assert self._unescape(r'the \"Open Science\" framework') == 'the "Open Science" framework'
+
+    def test_escaped_emdash(self) -> None:
+        assert self._unescape(r"challenge\-\--the solutions") == "challenge---the solutions"
+
+    def test_escaped_emdash_triple(self) -> None:
+        assert self._unescape(r"foo\-\-\-bar") == "foo---bar"
+
+    def test_escaped_endash(self) -> None:
+        assert self._unescape(r"Years 3\--4") == "Years 3--4"
+
+    def test_no_change_on_clean_text(self) -> None:
+        clean = "This is TRD3's test---with em-dashes---and \"quotes\" here."
+        assert self._unescape(clean) == clean
+
+    def test_mixed_escapes(self) -> None:
+        text = r"TRD3\'s mission\-\--making things\'s \"better\""
+        expected = 'TRD3\'s mission---making things\'s "better"'
+        assert self._unescape(text) == expected

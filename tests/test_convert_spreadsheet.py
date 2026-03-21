@@ -1,12 +1,10 @@
 """Tests for spreadsheet conversion and citation extraction."""
 
-import json
 from pathlib import Path
 
 import pytest
 
 from docflow.convert.spreadsheet import (
-    SpreadsheetData,
     convert_spreadsheet,
     extract_citations_from_spreadsheet,
     read_spreadsheet,

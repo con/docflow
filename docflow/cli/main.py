@@ -7,8 +7,12 @@ from pathlib import Path
 import click
 
 from docflow import __version__
-from docflow.config import get_zotero_api_key, load_config
-from docflow.convert.spreadsheet import convert_spreadsheet, extract_citations_from_spreadsheet, read_spreadsheet
+from docflow.config import load_config
+from docflow.convert.spreadsheet import (
+    convert_spreadsheet,
+    extract_citations_from_spreadsheet,
+    read_spreadsheet,
+)
 from docflow.extract.citations import Citation, CitationType
 from docflow.extract.docx import extract_comments_from_docx, format_comments_as_json
 from docflow.integrations.zotero import ZoteroClient
@@ -65,8 +69,18 @@ def convert() -> None:
     help="Extract images to this directory",
 )
 @click.option("--standalone", is_flag=True, help="Produce standalone markdown file")
+@click.option(
+    "--markdown-variant",
+    type=click.Choice(["markdown", "gfm", "commonmark", "markdown_strict"]),
+    default="markdown",
+    help="Pandoc markdown output variant [default: markdown]",
+)
 def docx_to_md(
-    input_file: str, output: str | None, extract_media: str | None, standalone: bool
+    input_file: str,
+    output: str | None,
+    extract_media: str | None,
+    standalone: bool,
+    markdown_variant: str,
 ) -> None:
     """Convert Word document to Markdown.
 
@@ -77,6 +91,7 @@ def docx_to_md(
         docflow convert docx-to-md manuscript.docx -o output.md
         docflow convert docx-to-md manuscript.docx --extract-media ./images
     """
+    import re
     import shutil
     import subprocess
 
@@ -92,7 +107,16 @@ def docx_to_md(
     output_path = Path(output) if output else input_path.with_suffix(".md")
 
     # Build pandoc command
-    cmd = ["pandoc", str(input_path), "-f", "docx", "-t", "markdown", "-o", str(output_path)]
+    cmd = [
+        "pandoc",
+        str(input_path),
+        "-f",
+        "docx",
+        "-t",
+        markdown_variant,
+        "-o",
+        str(output_path),
+    ]
 
     if extract_media:
         cmd.extend(["--extract-media", extract_media])
@@ -103,7 +127,24 @@ def docx_to_md(
     click.echo(f"Converting {input_path} to {output_path}")
 
     try:
-        result = subprocess.run(cmd, capture_output=True, text=True, check=True)
+        subprocess.run(cmd, capture_output=True, text=True, check=True)
+
+        # Post-process: remove spurious backslash escapes that pandoc's
+        # default markdown writer introduces (escaped quotes, apostrophes,
+        # and em-dashes).  These make the .md harder to read/edit and cause
+        # problems when round-tripping through Google Docs.
+        text = output_path.read_text(encoding="utf-8")
+        original = text
+        # Unescape apostrophes and quotes that pandoc backslash-escapes
+        text = text.replace("\\'", "'")
+        text = text.replace('\\"', '"')
+        # Unescape em-dash sequences: \-\-\- → --- and \-\-- → ---
+        text = re.sub(r"\\-\\-\\-", "---", text)
+        text = re.sub(r"\\-\\--", "---", text)
+        # Unescape en-dash: \-- → --
+        text = text.replace("\\--", "--")
+        if text != original:
+            output_path.write_text(text, encoding="utf-8")
 
         click.echo(f"✓ Converted to: {output_path}")
 
@@ -164,7 +205,7 @@ def md_to_docx(input_file: str, output: str | None, reference_doc: str | None) -
     click.echo(f"Converting {input_path} to {output_path}")
 
     try:
-        result = subprocess.run(cmd, capture_output=True, text=True, check=True)
+        subprocess.run(cmd, capture_output=True, text=True, check=True)
 
         click.echo(f"✓ Converted to: {output_path}")
 
@@ -301,7 +342,7 @@ def spreadsheet_citations(files: tuple[str, ...], columns: tuple[str, ...]) -> N
             citations = extract_citations_from_spreadsheet(spreadsheet, citation_cols)
 
             if not citations:
-                click.echo(f"  No citations found")
+                click.echo("  No citations found")
                 continue
 
             click.echo(f"  Found {len(citations)} citation(s)")
