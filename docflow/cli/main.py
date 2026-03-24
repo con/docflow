@@ -86,6 +86,7 @@ def docx_to_md(
 
     Uses pandoc for conversion. Preserves formatting, links, and can extract images.
 
+    \b
     Examples:
         docflow convert docx-to-md manuscript.docx
         docflow convert docx-to-md manuscript.docx -o output.md
@@ -177,6 +178,7 @@ def md_to_docx(input_file: str, output: str | None, reference_doc: str | None) -
 
     Uses pandoc for conversion. Can use a reference document for styling.
 
+    \b
     Examples:
         docflow convert md-to-docx manuscript.md
         docflow convert md-to-docx manuscript.md -o output.docx
@@ -249,6 +251,7 @@ def xlsx_to_tsv(
     Converts spreadsheets to TSV (or CSV) format for version control and analysis.
     Automatically extracts citations from specified columns (DOI, arXiv, PMID, URLs).
 
+    \b
     Examples:
         docflow convert xlsx-to-tsv data.xlsx
         docflow convert xlsx-to-tsv data.xlsx --citation-columns publication_url
@@ -322,6 +325,7 @@ def spreadsheet_citations(files: tuple[str, ...], columns: tuple[str, ...]) -> N
 
     Default columns: publication_url, doi, url, pmid, reference
 
+    \b
     Examples:
         docflow extract spreadsheet-citations data.xlsx
         docflow extract spreadsheet-citations data.xlsx --columns publication_url
@@ -412,6 +416,7 @@ def comments(
 ) -> None:
     """Extract comments from Word documents or Google Docs.
 
+    \b
     Examples:
         docflow extract comments manuscript.docx
         docflow extract comments gdrive/*.docx
@@ -479,6 +484,7 @@ def check(
     Loads citations from JSON files (created by 'docflow extract comments')
     and checks which ones are new vs. already in your Zotero library.
 
+    \b
     Examples:
         docflow zotero check manuscript_comments.json
         docflow zotero check --collection ABCD1234 *.json
@@ -562,6 +568,7 @@ def push(
     Loads citations from JSON files and adds them to your Zotero library.
     Automatically fetches metadata from CrossRef for DOIs and deduplicates.
 
+    \b
     Examples:
         docflow zotero push manuscript_comments.json
         docflow zotero push --dry-run *.json
@@ -657,18 +664,23 @@ def init(
 
     Creates .docflow/config.yaml and Makefile for automated workflow.
     If the target directory is not already a git repo, runs:
+
+    \b
         datalad create -c text2git <path>
 
+    \b
     Examples:
         docflow init --name "My Paper"
         docflow init --name "DANDI Paper" --gdrive-remote "gdrive:DANDI/"
         docflow init --name "Grant" --zotero-group-id "12345"
 
+    \b
     This creates:
         .docflow/config.yaml  - Project configuration
         Makefile              - Automated workflow (sync, convert, extract)
         .gitignore            - Ignore generated/cache files
 
+    \b
     Then run:
         make          # Sync, convert to markdown, extract comments
         make all      # Full workflow including Zotero check
