@@ -14,7 +14,7 @@
 # The $(wildcard) function will NOT find files with spaces, so pattern rules
 # won't match them. This is a fundamental Make limitation.
 #
-.PHONY: sync md tsv comments zotero-check zotero-push all clean default help
+.PHONY: sync md tsv comments zotero-check zotero-push bib all clean default help
 .DEFAULT_GOAL := default
 
 # Configuration
@@ -36,8 +36,8 @@ converted:
 # Default: sync from Google Drive, convert all files, extract comments and citations
 default: sync md tsv comments
 
-# Complete workflow including Zotero check
-all: sync md tsv comments zotero-check
+# Complete workflow including Zotero check and bibliography export
+all: sync md tsv comments zotero-check bib
 
 # Sync documents from Google Drive using rclone
 # Works for both files and directories (use trailing / for directories)
@@ -108,6 +108,23 @@ zotero-push:
 		echo "No citation files found in converted/"; \
 	fi
 
+# Regenerate refs.bib from Zotero (whole library, or config-default collection)
+bib: refs.bib
+
+refs.bib:
+	@if [ -z "$$ZOTERO_API_KEY" ]; then \
+		echo "Error: ZOTERO_API_KEY not set"; \
+		echo ""; \
+		echo "To export the bibliography:"; \
+		echo "1. Get API key from https://www.zotero.org/settings/keys"; \
+		echo "2. Export it: export ZOTERO_API_KEY='your-key-here'"; \
+		echo "3. Run: make refs.bib"; \
+		exit 1; \
+	fi
+	@echo "Exporting Zotero library to $@..."
+	docflow zotero export --output "$@"
+	@echo "✓ Wrote $@"
+
 # Clean generated files (markdown, tsv, comments, citations)
 clean:
 	@echo "Cleaning generated files..."
@@ -124,5 +141,7 @@ help:
 	@echo "  make comments - Extract comments from .docx files"
 	@echo "  make zotero-check  - Check what would be added to Zotero"
 	@echo "  make zotero-push   - Push citations to Zotero"
+	@echo "  make refs.bib      - Export Zotero library to refs.bib"
+	@echo "  make bib           - Alias for refs.bib"
 	@echo "  make all      - Run full workflow + Zotero check"
 	@echo "  make clean    - Remove converted/ directory"
