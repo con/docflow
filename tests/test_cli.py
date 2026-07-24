@@ -582,3 +582,132 @@ def test_zotero_push_exits_nonzero_on_failure(
         )
     assert result.exit_code != 0, result.output
     assert "Failed: 1" in result.output
+
+
+# ---------------------------------------------------------------------------
+# `docflow zotero list-collections` / `export-collections`
+# ---------------------------------------------------------------------------
+
+
+def _fake_coll(key: str, name: str, parent: str | None = None, n: int = 0) -> dict:
+    return {
+        "data": {"key": key, "name": name, "parentCollection": parent or False},
+        "meta": {"numItems": n},
+    }
+
+
+@pytest.mark.ai_generated
+def test_zotero_list_collections_help(cli_runner: CliRunner) -> None:
+    result = cli_runner.invoke(main, ["zotero", "list-collections", "--help"])
+    assert result.exit_code == 0
+    assert "--parent" in result.output
+    assert "--format" in result.output
+
+
+@pytest.mark.ai_generated
+def test_zotero_export_collections_help(cli_runner: CliRunner) -> None:
+    result = cli_runner.invoke(main, ["zotero", "export-collections", "--help"])
+    assert result.exit_code == 0
+    for flag in ("--parent", "--output-dir", "--format", "--naming",
+                 "--recursive", "--no-recursive",
+                 "--skip-empty", "--keep-empty",
+                 "--manifest"):
+        assert flag in result.output
+
+
+@pytest.mark.ai_generated
+@patch("docflow.integrations.zotero.zotero")
+def test_zotero_list_collections_text(
+    mock_pyz, cli_runner: CliRunner, tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ZOTERO_API_KEY", "k")
+    cfg = _write_config(tmp_path)
+
+    zot = MagicMock()
+    zot.all_collections.return_value = [
+        _fake_coll("AAA", "BIDS and BEPs", n=18),
+        _fake_coll("BBB", "BEPs", parent="AAA", n=12),
+        _fake_coll("CCC", "Related", n=8),
+    ]
+    mock_pyz.Zotero.return_value = zot
+
+    result = cli_runner.invoke(
+        main, ["--config", str(cfg), "zotero", "list-collections"]
+    )
+    assert result.exit_code == 0, result.output
+    assert "BIDS and BEPs" in result.output
+    assert "[AAA]" in result.output
+    assert "(18)" in result.output
+    assert "BEPs" in result.output
+    assert "Related" in result.output
+
+
+@pytest.mark.ai_generated
+@patch("docflow.integrations.zotero.zotero")
+def test_zotero_list_collections_json(
+    mock_pyz, cli_runner: CliRunner, tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ZOTERO_API_KEY", "k")
+    cfg = _write_config(tmp_path)
+
+    zot = MagicMock()
+    zot.all_collections.return_value = [_fake_coll("AAA", "Only", n=1)]
+    mock_pyz.Zotero.return_value = zot
+
+    result = cli_runner.invoke(
+        main, ["--config", str(cfg), "zotero", "list-collections", "--format", "json"]
+    )
+    assert result.exit_code == 0, result.output
+    parsed = json.loads(result.output)
+    assert parsed == [
+        {
+            "key": "AAA", "name": "Only", "parent_key": None,
+            "num_items": 1, "children": [],
+        }
+    ]
+
+
+@pytest.mark.ai_generated
+@patch("docflow.integrations.zotero.urllib.request.urlopen")
+@patch("docflow.integrations.zotero.zotero")
+def test_zotero_export_collections_end_to_end(
+    mock_pyz, mock_urlopen, cli_runner: CliRunner, tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """End-to-end: two top-level collections → two .bib files + index.yaml."""
+    monkeypatch.setenv("ZOTERO_API_KEY", "k")
+    cfg = _write_config(tmp_path)
+
+    zot = MagicMock()
+    zot.all_collections.return_value = [
+        _fake_coll("AAA", "BIDS and BEPs", n=1),
+        _fake_coll("CCC", "Related", n=1),
+    ]
+    mock_pyz.Zotero.return_value = zot
+
+    def _resp(txt: str) -> MagicMock:
+        r = MagicMock()
+        r.read.return_value = txt.encode("utf-8")
+        r.headers = {"Total-Results": "1"}
+        r.__enter__.return_value = r
+        r.__exit__.return_value = False
+        return r
+
+    mock_urlopen.side_effect = [_resp("@article{a}"), _resp("@article{c}")]
+
+    out_dir = tmp_path / "bibs"
+    result = cli_runner.invoke(
+        main,
+        [
+            "--config", str(cfg),
+            "zotero", "export-collections",
+            "--output-dir", str(out_dir),
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    assert (out_dir / "bids-and-beps.bib").exists()
+    assert (out_dir / "related.bib").exists()
+    assert (out_dir / "index.yaml").exists()
+    assert "Wrote 2 file(s)" in result.output

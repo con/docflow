@@ -5,16 +5,19 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
+import yaml as _yaml
 
 from docflow.config import DocflowConfig
 from docflow.extract.citations import Citation, CitationType
 from docflow.integrations.zotero import (
+    CollectionNode,
     LibraryResolutionError,
     RouteMatchError,
     RoutingRule,
     RoutingRules,
     ZoteroClient,
     resolve_library_from_key,
+    slugify_name,
 )
 
 
@@ -978,3 +981,315 @@ def test_resolve_library_no_access(mock_urlopen) -> None:
     )
     with pytest.raises(LibraryResolutionError, match="no library access"):
         resolve_library_from_key("k")
+
+
+# ---------------------------------------------------------------------------
+# Collection tree / per-collection export (issue #2 follow-up)
+# ---------------------------------------------------------------------------
+
+
+def _mk_coll(key: str, name: str, parent: str | None = None, n: int = 0) -> dict:
+    """Shape a fake pyzotero collection dict."""
+    return {
+        "data": {"key": key, "name": name, "parentCollection": parent or False},
+        "meta": {"numItems": n},
+    }
+
+
+@pytest.mark.ai_generated
+def test_slugify_name_slug_mode() -> None:
+    assert slugify_name("BIDS and BEPs") == "bids-and-beps"
+    assert slugify_name("Related / Adjacent") == "related-adjacent"
+    assert slugify_name("Réseau BIDS") == "reseau-bids"
+
+
+@pytest.mark.ai_generated
+def test_slugify_name_preserve_mode() -> None:
+    assert slugify_name("BIDS and BEPs", mode="preserve") == "BIDS and BEPs"
+    # path-unsafe characters normalized to _
+    assert slugify_name("a/b:c", mode="preserve") == "a_b_c"
+
+
+@pytest.mark.ai_generated
+def test_slugify_name_key_mode() -> None:
+    assert slugify_name("anything", mode="key", key="ABC123") == "ABC123"
+
+
+@pytest.mark.ai_generated
+def test_slugify_name_falls_back_to_key_when_empty() -> None:
+    # A name that becomes empty after slugging falls back to the key
+    assert slugify_name("!!!", mode="slug", key="ABC123") == "abc123"
+
+
+@pytest.mark.ai_generated
+def test_slugify_name_rejects_bad_mode() -> None:
+    with pytest.raises(ValueError, match="Unknown naming mode"):
+        slugify_name("x", mode="ristretto")
+
+
+@pytest.mark.ai_generated
+def test_list_collections_builds_tree(mock_zotero) -> None:
+    """A flat pyzotero response is assembled into a parent→children tree."""
+    mock_zotero.all_collections.return_value = [
+        _mk_coll("AAA", "BIDS and BEPs", n=18),
+        _mk_coll("BBB", "BEPs", parent="AAA", n=12),
+        _mk_coll("CCC", "Related", n=8),
+    ]
+    client = ZoteroClient(group_id="123", api_key="key")
+    tree = client.list_collections()
+
+    assert len(tree) == 2
+    names = [n.name for n in tree]
+    assert names == ["BIDS and BEPs", "Related"]  # sorted
+    assert len(tree[0].children) == 1
+    assert tree[0].children[0].name == "BEPs"
+    assert tree[0].num_items == 18
+
+
+@pytest.mark.ai_generated
+def test_collection_node_walk_returns_descendants() -> None:
+    root = CollectionNode(key="R", name="root", parent_key=None)
+    a = CollectionNode(key="A", name="a", parent_key="R")
+    b = CollectionNode(key="B", name="b", parent_key="A")
+    root.children.append(a)
+    a.children.append(b)
+    assert [n.key for n in root.walk()] == ["R", "A", "B"]
+
+
+@pytest.mark.ai_generated
+@patch("docflow.integrations.zotero.urllib.request.urlopen")
+def test_export_collection_tree_writes_one_bib_per_toplevel(
+    mock_urlopen, mock_zotero, tmp_path: Path,
+) -> None:
+    """One .bib per top-level collection, plus a manifest."""
+    mock_zotero.all_collections.return_value = [
+        _mk_coll("AAA", "BIDS and BEPs", n=2),
+        _mk_coll("CCC", "Related", n=1),
+    ]
+
+    # One export response per top-level collection (both recursive, no subs)
+    def _resp(text: str) -> MagicMock:
+        r = MagicMock()
+        r.read.return_value = text.encode("utf-8")
+        r.headers = {"Total-Results": "1"}
+        r.__enter__.return_value = r
+        r.__exit__.return_value = False
+        return r
+
+    mock_urlopen.side_effect = [
+        _resp("@article{aaa1}\n@article{aaa2}"),
+        _resp("@article{ccc1}"),
+    ]
+
+    client = ZoteroClient(group_id="123", api_key="key")
+    manifest = client.export_collection_tree(
+        output_dir=tmp_path, format="bibtex", naming="slug"
+    )
+
+    assert (tmp_path / "bids-and-beps.bib").exists()
+    assert (tmp_path / "related.bib").exists()
+    assert (tmp_path / "index.yaml").exists()
+
+    # collectionKey filter was included on both requests
+    urls = [c.args[0].full_url for c in mock_urlopen.call_args_list]
+    assert any("collectionKey=AAA" in u for u in urls)
+    assert any("collectionKey=CCC" in u for u in urls)
+
+    # Manifest content
+    parsed = _yaml.safe_load((tmp_path / "index.yaml").read_text())
+    assert parsed == manifest
+    files = {e["file"] for e in parsed["collections"]}
+    assert files == {"bids-and-beps.bib", "related.bib"}
+
+
+@pytest.mark.ai_generated
+@patch("docflow.integrations.zotero.urllib.request.urlopen")
+def test_export_collection_tree_recursive_unions_descendant_keys(
+    mock_urlopen, mock_zotero, tmp_path: Path,
+) -> None:
+    """Recursive export ORs the collectionKey filter across descendants."""
+    mock_zotero.all_collections.return_value = [
+        _mk_coll("PPP", "Parent", n=1),
+        _mk_coll("QQQ", "Child", parent="PPP", n=1),
+    ]
+
+    resp = MagicMock()
+    resp.read.return_value = b"@article{x}"
+    resp.headers = {"Total-Results": "2"}
+    resp.__enter__.return_value = resp
+    resp.__exit__.return_value = False
+    mock_urlopen.return_value = resp
+
+    client = ZoteroClient(group_id="123", api_key="key")
+    client.export_collection_tree(
+        output_dir=tmp_path, format="bibtex", recursive=True
+    )
+
+    url = mock_urlopen.call_args[0][0].full_url
+    # Both parent and child keys land in the collectionKey filter
+    assert "collectionKey=PPP%2CQQQ" in url or "collectionKey=PPP,QQQ" in url
+
+
+@pytest.mark.ai_generated
+@patch("docflow.integrations.zotero.urllib.request.urlopen")
+def test_export_collection_tree_non_recursive_uses_only_own_key(
+    mock_urlopen, mock_zotero, tmp_path: Path,
+) -> None:
+    mock_zotero.all_collections.return_value = [
+        _mk_coll("PPP", "Parent", n=1),
+        _mk_coll("QQQ", "Child", parent="PPP", n=1),
+    ]
+
+    resp = MagicMock()
+    resp.read.return_value = b"@article{x}"
+    resp.headers = {"Total-Results": "1"}
+    resp.__enter__.return_value = resp
+    resp.__exit__.return_value = False
+    mock_urlopen.return_value = resp
+
+    client = ZoteroClient(group_id="123", api_key="key")
+    client.export_collection_tree(
+        output_dir=tmp_path, format="bibtex", recursive=False
+    )
+
+    url = mock_urlopen.call_args[0][0].full_url
+    # Only the parent's own key — no OR-union with descendants
+    assert "collectionKey=PPP" in url
+    assert "QQQ" not in url
+
+
+@pytest.mark.ai_generated
+@patch("docflow.integrations.zotero.urllib.request.urlopen")
+def test_export_collection_tree_skip_empty(
+    mock_urlopen, mock_zotero, tmp_path: Path,
+) -> None:
+    """Empty collections aren't written; they land in the manifest 'skipped' list."""
+    mock_zotero.all_collections.return_value = [
+        _mk_coll("AAA", "Has items", n=1),
+        _mk_coll("BBB", "Empty", n=0),
+    ]
+
+    def _resp(text: str, total: int) -> MagicMock:
+        r = MagicMock()
+        r.read.return_value = text.encode("utf-8")
+        r.headers = {"Total-Results": str(total)}
+        r.__enter__.return_value = r
+        r.__exit__.return_value = False
+        return r
+
+    # Fetch order is by collection name (alphabetical): "Empty" then "Has items"
+    mock_urlopen.side_effect = [
+        _resp("", 0),
+        _resp("@article{one}", 1),
+    ]
+
+    client = ZoteroClient(group_id="123", api_key="key")
+    manifest = client.export_collection_tree(
+        output_dir=tmp_path, format="bibtex", skip_empty=True
+    )
+
+    assert (tmp_path / "has-items.bib").exists()
+    assert not (tmp_path / "empty.bib").exists()
+    assert [e["name"] for e in manifest["skipped"]] == ["Empty"]
+
+
+@pytest.mark.ai_generated
+@patch("docflow.integrations.zotero.urllib.request.urlopen")
+def test_export_collection_tree_csljson_format(
+    mock_urlopen, mock_zotero, tmp_path: Path,
+) -> None:
+    """CSL-JSON export produces .json files with valid JSON arrays."""
+    mock_zotero.all_collections.return_value = [_mk_coll("AAA", "Only", n=2)]
+
+    r = MagicMock()
+    r.read.return_value = json.dumps([{"id": "a"}, {"id": "b"}]).encode("utf-8")
+    r.headers = {"Total-Results": "2"}
+    r.__enter__.return_value = r
+    r.__exit__.return_value = False
+    mock_urlopen.return_value = r
+
+    client = ZoteroClient(group_id="123", api_key="key")
+    client.export_collection_tree(
+        output_dir=tmp_path, format="csljson", skip_empty=False
+    )
+
+    out = tmp_path / "only.json"
+    assert out.exists()
+    parsed = json.loads(out.read_text())
+    assert parsed == [{"id": "a"}, {"id": "b"}]
+
+
+@pytest.mark.ai_generated
+@patch("docflow.integrations.zotero.urllib.request.urlopen")
+def test_export_collection_tree_slug_collision(
+    mock_urlopen, mock_zotero, tmp_path: Path,
+) -> None:
+    """When two names slug to the same stem, the loser gets the -<KEY> suffix."""
+    mock_zotero.all_collections.return_value = [
+        _mk_coll("AAA", "Related", n=1),
+        _mk_coll("BBB", "related!", n=1),
+    ]
+
+    def _resp() -> MagicMock:
+        r = MagicMock()
+        r.read.return_value = b"@article{x}"
+        r.headers = {"Total-Results": "1"}
+        r.__enter__.return_value = r
+        r.__exit__.return_value = False
+        return r
+
+    mock_urlopen.side_effect = [_resp(), _resp()]
+
+    client = ZoteroClient(group_id="123", api_key="key")
+    manifest = client.export_collection_tree(
+        output_dir=tmp_path, format="bibtex"
+    )
+
+    files = sorted(e["file"] for e in manifest["collections"])
+    # Deterministic by sort-order of collection key: AAA wins, BBB is disambiguated
+    assert files == ["related-BBB.bib", "related.bib"]
+
+
+@pytest.mark.ai_generated
+@patch("docflow.integrations.zotero.urllib.request.urlopen")
+def test_export_collection_tree_under_parent(
+    mock_urlopen, mock_zotero, tmp_path: Path,
+) -> None:
+    """When --parent is given, output units are that parent's children."""
+    mock_zotero.all_collections.return_value = [
+        _mk_coll("ROOT", "BIDS", n=0),
+        _mk_coll("BBB", "BEPs", parent="ROOT", n=1),
+        _mk_coll("CCC", "Related", parent="ROOT", n=1),
+    ]
+
+    def _resp() -> MagicMock:
+        r = MagicMock()
+        r.read.return_value = b"@article{x}"
+        r.headers = {"Total-Results": "1"}
+        r.__enter__.return_value = r
+        r.__exit__.return_value = False
+        return r
+
+    mock_urlopen.side_effect = [_resp(), _resp()]
+
+    client = ZoteroClient(group_id="123", api_key="key")
+    manifest = client.export_collection_tree(
+        output_dir=tmp_path, parent_key="ROOT", format="bibtex"
+    )
+
+    files = sorted(e["file"] for e in manifest["collections"])
+    assert files == ["beps.bib", "related.bib"]
+
+
+@pytest.mark.ai_generated
+def test_export_collection_tree_rejects_bad_format(mock_zotero, tmp_path: Path) -> None:
+    client = ZoteroClient(group_id="123", api_key="key")
+    with pytest.raises(ValueError, match="Unsupported export format"):
+        client.export_collection_tree(output_dir=tmp_path, format="endnote")
+
+
+@pytest.mark.ai_generated
+def test_export_collection_tree_rejects_bad_naming(mock_zotero, tmp_path: Path) -> None:
+    client = ZoteroClient(group_id="123", api_key="key")
+    with pytest.raises(ValueError, match="Unknown naming mode"):
+        client.export_collection_tree(output_dir=tmp_path, naming="ristretto")

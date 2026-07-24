@@ -4,8 +4,10 @@ import json
 import os
 import sys
 from pathlib import Path
+from typing import Any
 
 import click
+import yaml
 
 from docflow import __version__
 from docflow.config import load_config
@@ -19,6 +21,8 @@ from docflow.extract.citations import Citation, CitationType
 from docflow.extract.docx import extract_comments_from_docx, format_comments_as_json
 from docflow.integrations.zotero import (
     SUPPORTED_EXPORT_FORMATS,
+    SUPPORTED_NAMING_SCHEMES,
+    CollectionNode,
     LibraryResolutionError,
     RouteMatchError,
     RoutingRules,
@@ -861,6 +865,159 @@ def add_dois(
             for cit in result["failed"]:
                 click.echo(f"  • {cit.type.value}: {cit.value}")
             sys.exit(1)
+
+
+def _print_collection_tree(nodes: list[CollectionNode], indent: int = 0) -> None:
+    """Render a CollectionNode tree as an indented text listing."""
+    for node in nodes:
+        prefix = "  " * indent
+        click.echo(
+            f"{prefix}{node.name:<50} [{node.key}]  ({node.num_items})"
+        )
+        if node.children:
+            _print_collection_tree(node.children, indent + 1)
+
+
+def _nodes_to_json(nodes: list[CollectionNode]) -> list[dict[str, Any]]:
+    """Serialise a CollectionNode tree as a JSON-safe list of dicts."""
+    return [
+        {
+            "key": n.key,
+            "name": n.name,
+            "parent_key": n.parent_key,
+            "num_items": n.num_items,
+            "children": _nodes_to_json(n.children),
+        }
+        for n in nodes
+    ]
+
+
+@zotero.command(name="list-collections")
+@click.option("--parent", default=None, help="Collection key to root the tree")
+@click.option(
+    "--format",
+    "-f",
+    "format_",
+    type=click.Choice(["text", "json", "yaml"]),
+    default="text",
+    show_default=True,
+    help="Output format",
+)
+@click.pass_context
+def list_collections(
+    ctx: click.Context, parent: str | None, format_: str
+) -> None:
+    """List Zotero collections as a tree (name, key, item count).
+
+    \b
+    Examples:
+        docflow zotero list-collections
+        docflow zotero list-collections --parent BZ69VS62
+        docflow zotero list-collections --format json
+    """
+    client = _build_zotero_client(ctx, collection_hint=parent)
+    nodes = client.list_collections(parent_key=parent)
+
+    if format_ == "text":
+        if not nodes:
+            click.echo("(no collections)")
+            return
+        _print_collection_tree(nodes)
+    elif format_ == "json":
+        click.echo(json.dumps(_nodes_to_json(nodes), indent=2))
+    else:  # yaml
+        click.echo(yaml.safe_dump(_nodes_to_json(nodes), sort_keys=False), nl=False)
+
+
+@zotero.command(name="export-collections")
+@click.option("--parent", default=None, help="Collection key to root under")
+@click.option(
+    "--output-dir",
+    "-o",
+    type=click.Path(),
+    default="bibs",
+    show_default=True,
+    help="Directory to write per-collection files into",
+)
+@click.option(
+    "--format",
+    "-f",
+    "format_",
+    type=click.Choice(list(SUPPORTED_EXPORT_FORMATS)),
+    default="bibtex",
+    show_default=True,
+    help="Export format",
+)
+@click.option(
+    "--naming",
+    type=click.Choice(list(SUPPORTED_NAMING_SCHEMES)),
+    default="slug",
+    show_default=True,
+    help="Filename derivation from collection name",
+)
+@click.option(
+    "--recursive/--no-recursive",
+    default=True,
+    show_default=True,
+    help="Include items from subcollections in each output .bib",
+)
+@click.option(
+    "--skip-empty/--keep-empty",
+    default=True,
+    show_default=True,
+    help="Omit collections with zero items after fetching",
+)
+@click.option(
+    "--manifest",
+    type=click.Path(),
+    default=None,
+    help="Manifest path [default: <output-dir>/index.yaml]",
+)
+@click.pass_context
+def export_collections(
+    ctx: click.Context,
+    parent: str | None,
+    output_dir: str,
+    format_: str,
+    naming: str,
+    recursive: bool,
+    skip_empty: bool,
+    manifest: str | None,
+) -> None:
+    """Export each top-level collection to its own bibliography file.
+
+    Writes one file per (top-level) collection under the given parent,
+    plus a YAML manifest mapping keys → names → filenames.
+
+    \b
+    Examples:
+        docflow zotero export-collections
+        docflow zotero export-collections --parent BZ69VS62 -o bibs/
+        docflow zotero export-collections --naming preserve --format csljson
+    """
+    client = _build_zotero_client(ctx, collection_hint=parent)
+    out = Path(output_dir)
+    manifest_path = Path(manifest) if manifest else None
+
+    manifest_dict = client.export_collection_tree(
+        output_dir=out,
+        parent_key=parent,
+        format=format_,
+        naming=naming,
+        recursive=recursive,
+        skip_empty=skip_empty,
+        manifest_path=manifest_path,
+    )
+
+    written = manifest_dict.get("collections") or []
+    skipped = manifest_dict.get("skipped") or []
+    click.echo(f"✓ Wrote {len(written)} file(s) to {out}/")
+    for entry in written:
+        click.echo(f"  • {entry['file']} ({entry['item_count']} items)")
+    if skipped:
+        click.echo(f"  Skipped {len(skipped)} empty collection(s):")
+        for entry in skipped:
+            click.echo(f"    - {entry['name']} [{entry['key']}]")
 
 
 @main.command()

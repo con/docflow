@@ -1,7 +1,31 @@
 # Zotero: export subcollections as individual `.bib` files
 
 **Follows**: [`zotero-export-and-routing.md`](./zotero-export-and-routing.md)
-**Status**: Design (proposed, not yet implemented)
+**Status**: v1 implemented; several design-spec flags deferred (see
+"v1 scope" below).
+
+## v1 scope (what actually shipped)
+
+| Piece                                                             | Shipped? | Notes                                                             |
+| ----------------------------------------------------------------- | -------- | ----------------------------------------------------------------- |
+| `docflow zotero list-collections [--parent] [--format]`           | ✅       | `--format text\|json\|yaml`                                       |
+| `docflow zotero export-collections`                               | ✅       | Options below                                                     |
+| `--parent KEY`                                                    | ✅       | Root the tree at a specific collection                            |
+| `--output-dir DIR` (default `bibs/`)                              | ✅       |                                                                   |
+| `--format bibtex\|csljson\|ris`                                   | ✅       |                                                                   |
+| `--naming slug\|preserve\|key`                                    | ✅       | Slug: Unicode-aware NFKD strip, lowercase, non-alnum → `-`        |
+| Collision resolution (append `-<KEY>` to loser)                   | ✅       | Deterministic sort by key                                         |
+| `--recursive/--no-recursive`                                      | ✅       | Recursive default; ORs descendant keys via `collectionKey=A,B,C` |
+| `--skip-empty/--keep-empty`                                       | ✅       | Empty collections go to `skipped:` in manifest                    |
+| `--manifest PATH` (default `<output-dir>/index.yaml`)             | ✅       |                                                                   |
+| Makefile: `bibs`, `bibs-list` (env-var-guarded, not in `all:`)    | ✅       |                                                                   |
+| URL-length fallback (per-collection fetch + client-side dedup)    | ✅       | Kicks in above `COLLECTION_KEY_FILTER_LIMIT` (~1800 chars)        |
+| `--include GLOB`/`--exclude GLOB`                                 | ⏳       | Deferred: no concrete demand yet; users can `--parent`             |
+| `--parent-name NAME` resolution                                   | ⏳       | Deferred: users can grab the key via `list-collections`            |
+| `--depth N > 1`                                                   | ⏳       | Deferred: v1 always emits one file per output unit (depth=1)      |
+| `--dry-run` on export                                             | ⏳       | Deferred: `list-collections` already covers "just tell me what's there" |
+| `--only-changed`, `--prune`, `--sleep-between`                    | ⏳       | Deferred: revisit if used-in-anger surfaces need                  |
+| `zotero.bibs` config block                                        | ⏳       | Deferred: CLI flags suffice; Makefile pins them per project       |
 
 ## Motivation
 

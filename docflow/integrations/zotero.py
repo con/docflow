@@ -3,9 +3,12 @@
 import json
 import logging
 import re
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -194,6 +197,56 @@ class RoutingRules:
         if default_coll is not None and not isinstance(default_coll, str):
             raise RouteMatchError("default_collection must be a string if provided")
         return cls(default_collection=default_coll, routes=routes)
+
+
+# --- Collection tree / per-collection export ------------------------------
+
+SUPPORTED_NAMING_SCHEMES = ("slug", "preserve", "key")
+FILE_EXTENSIONS = {"bibtex": "bib", "csljson": "json", "ris": "ris"}
+# Zotero HTTP query strings should stay well under browser/server limits;
+# fall back to per-collection fetches if the OR-union grows past this.
+COLLECTION_KEY_FILTER_LIMIT = 1800
+
+
+@dataclass
+class CollectionNode:
+    """One node in the Zotero collection tree."""
+
+    key: str
+    name: str
+    parent_key: str | None
+    num_items: int = 0
+    children: list["CollectionNode"] = field(default_factory=list)
+
+    def walk(self) -> "list[CollectionNode]":
+        """Return this node and every descendant (pre-order)."""
+        acc = [self]
+        for child in self.children:
+            acc.extend(child.walk())
+        return acc
+
+
+def slugify_name(name: str, mode: str = "slug", key: str = "") -> str:
+    """Turn a Zotero collection name into a safe filename stem.
+
+    Modes:
+      * ``slug`` (default) — lowercase, strip diacritics, non-alnum → ``-``
+      * ``preserve`` — keep case, replace path-unsafe chars with ``_``
+      * ``key`` — return the collection key verbatim
+    """
+    if mode == "key":
+        return key
+    if mode == "preserve":
+        # Replace any character that would confuse a filesystem with '_'
+        return re.sub(r'[\x00-\x1f/\\:*?"<>|]+', "_", name).strip() or key
+    if mode == "slug":
+        norm = unicodedata.normalize("NFKD", name)
+        ascii_only = "".join(c for c in norm if not unicodedata.combining(c))
+        slug = re.sub(r"[^a-zA-Z0-9]+", "-", ascii_only).strip("-").lower()
+        return slug or key.lower()
+    raise ValueError(
+        f"Unknown naming mode {mode!r}; expected one of {SUPPORTED_NAMING_SCHEMES}"
+    )
 
 
 class ZoteroClient:
@@ -492,16 +545,21 @@ class ZoteroClient:
             return f"/{library_type}/{library_id}/collections/{collection_key}/items"
         return f"/{library_type}/{library_id}/items"
 
-    def _paginated_export(self, endpoint: str, format: str) -> Any:
+    def _paginated_export(
+        self,
+        endpoint: str,
+        format: str,
+        extra_params: dict[str, str] | None = None,
+    ) -> Any:
         """Yield successive pages of raw text for a Zotero export endpoint.
 
         Uses ``start``/``limit`` pagination.  Stops when a page returns
-        fewer than ``ZOTERO_EXPORT_PAGE_SIZE`` items — measured differently
-        per format:
+        fewer than ``ZOTERO_EXPORT_PAGE_SIZE`` items — measured via the
+        ``Total-Results`` response header.
 
-          * ``bibtex`` / ``ris``: count ``@`` / blank-line-separated
-            records via the ``Total-Results`` response header.
-          * ``csljson``: count the JSON array length.
+        ``extra_params`` is merged into the query string; used e.g. to
+        pass a ``collectionKey=A,B,C`` filter when exporting a
+        collection tree.
         """
         start = 0
         total: int | None = None
@@ -511,6 +569,8 @@ class ZoteroClient:
                 "limit": str(ZOTERO_EXPORT_PAGE_SIZE),
                 "start": str(start),
             }
+            if extra_params:
+                params.update(extra_params)
             url = (
                 f"{ZOTERO_API_BASE}{endpoint}?"
                 + urllib.parse.urlencode(params)
@@ -535,6 +595,206 @@ class ZoteroClient:
             start += ZOTERO_EXPORT_PAGE_SIZE
             if total <= 0 or start >= total:
                 return
+
+    # --- Collection tree / per-collection export --------------------------
+
+    def list_collections(
+        self, parent_key: str | None = None
+    ) -> list[CollectionNode]:
+        """Return the collection tree rooted at ``parent_key``.
+
+        ``parent_key=None`` returns the top-level tree; a specific key
+        returns the subtree headed by that collection.  Uses pyzotero's
+        ``all_collections`` under the hood.
+        """
+        raw = self.zot.all_collections(collid=parent_key)
+        by_key: dict[str, CollectionNode] = {}
+        for row in raw:
+            data = row.get("data") or {}
+            key = data.get("key") or row.get("key")
+            if not key:
+                continue
+            by_key[key] = CollectionNode(
+                key=key,
+                name=data.get("name", key),
+                parent_key=data.get("parentCollection") or None,
+                num_items=(row.get("meta") or {}).get("numItems", 0),
+            )
+
+        roots: list[CollectionNode] = []
+        for node in by_key.values():
+            if node.parent_key and node.parent_key in by_key:
+                by_key[node.parent_key].children.append(node)
+            elif parent_key is None or node.key == parent_key:
+                roots.append(node)
+        # If parent_key was given, only return that node (with descendants)
+        if parent_key and parent_key in by_key:
+            return [by_key[parent_key]]
+        # Stable ordering by name for reproducible manifests
+        for node in by_key.values():
+            node.children.sort(key=lambda c: c.name.lower())
+        roots.sort(key=lambda n: n.name.lower())
+        return roots
+
+    def export_collection_tree(
+        self,
+        output_dir: Path,
+        parent_key: str | None = None,
+        format: str = "bibtex",
+        naming: str = "slug",
+        recursive: bool = True,
+        skip_empty: bool = True,
+        manifest_path: Path | None = None,
+    ) -> dict[str, Any]:
+        """Write one bibliography per top-level collection under ``parent_key``.
+
+        Returns the manifest dict (also written to ``manifest_path`` /
+        ``<output_dir>/index.yaml`` when applicable).
+        """
+        if format not in SUPPORTED_EXPORT_FORMATS:
+            raise ValueError(
+                f"Unsupported export format {format!r}; "
+                f"expected one of {SUPPORTED_EXPORT_FORMATS}"
+            )
+        if naming not in SUPPORTED_NAMING_SCHEMES:
+            raise ValueError(
+                f"Unknown naming mode {naming!r}; "
+                f"expected one of {SUPPORTED_NAMING_SCHEMES}"
+            )
+
+        output_dir.mkdir(parents=True, exist_ok=True)
+        ext = FILE_EXTENSIONS[format]
+        tree = self.list_collections(parent_key=parent_key)
+        # "Output units": children of parent_key (or roots if None).
+        # If parent_key names a single collection, use *its* children as
+        # units so the user gets one .bib per subcollection under it.
+        if parent_key and tree:
+            output_units = list(tree[0].children)
+        else:
+            output_units = list(tree)
+
+        # Deterministic filename assignment with collision resolution
+        planned: list[tuple[CollectionNode, str, list[str]]] = []
+        used_stems: dict[str, str] = {}  # stem → owning collection key
+        for node in sorted(output_units, key=lambda n: n.key):
+            descendants = [n.key for n in node.walk()] if recursive else [node.key]
+            stem = slugify_name(node.name, naming, key=node.key)
+            if stem in used_stems and used_stems[stem] != node.key:
+                stem = f"{stem}-{node.key}"
+                logger.warning(
+                    "Filename collision for collection %r (key=%s); "
+                    "wrote %s to disambiguate",
+                    node.name, node.key, f"{stem}.{ext}",
+                )
+            used_stems[stem] = node.key
+            planned.append((node, stem, descendants))
+
+        # Sort back to name-order for stable manifest output
+        planned.sort(key=lambda t: t[0].name.lower())
+
+        collections_out: list[dict[str, Any]] = []
+        skipped_out: list[dict[str, Any]] = []
+        endpoint = self._items_endpoint(None)  # library-wide; filter by collectionKey
+        for node, stem, descendants in planned:
+            content, count = self._fetch_collection_export(
+                endpoint, format, descendants
+            )
+            if skip_empty and count == 0:
+                skipped_out.append({
+                    "key": node.key, "name": node.name, "reason": "empty",
+                })
+                continue
+            fname = f"{stem}.{ext}"
+            (output_dir / fname).write_text(content)
+            collections_out.append({
+                "key": node.key,
+                "name": node.name,
+                "file": fname,
+                "item_count": count,
+                "recursive": recursive,
+                "descendant_keys": descendants if recursive else [node.key],
+            })
+
+        manifest = {
+            "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "library": {"id": self.group_id, "mode": self.mode},
+            "parent_key": parent_key,
+            "format": format,
+            "naming": naming,
+            "recursive": recursive,
+            "collections": collections_out,
+            "skipped": skipped_out,
+        }
+        mpath = manifest_path or (output_dir / "index.yaml")
+        mpath.write_text(yaml.safe_dump(manifest, sort_keys=False))
+        logger.info(
+            "Wrote %d bibliograph%s + manifest to %s",
+            len(collections_out),
+            "y" if len(collections_out) == 1 else "ies",
+            output_dir,
+        )
+        return manifest
+
+    def _fetch_collection_export(
+        self,
+        endpoint: str,
+        format: str,
+        collection_keys: list[str],
+    ) -> tuple[str, int]:
+        """Fetch and merge exported items across ``collection_keys``.
+
+        Returns ``(text_content, item_count)``.  Uses the Zotero
+        ``collectionKey=A,B,C`` filter in one request when the query
+        stays under ``COLLECTION_KEY_FILTER_LIMIT``; otherwise falls
+        back to per-collection fetches with client-side dedup by item
+        key (for CSL-JSON) or raw concatenation (for text formats,
+        where dedup would require BibTeX parsing).
+        """
+        joined = ",".join(collection_keys)
+        if len(joined) <= COLLECTION_KEY_FILTER_LIMIT:
+            pages = list(self._paginated_export(
+                endpoint, format, extra_params={"collectionKey": joined}
+            ))
+            return self._assemble_pages(pages, format)
+
+        # Fallback: per-collection, dedup on the client side
+        all_pages: list[str] = []
+        seen: set[str] = set()
+        for key in collection_keys:
+            pages = list(self._paginated_export(
+                endpoint, format, extra_params={"collectionKey": key}
+            ))
+            text, _ = self._assemble_pages(pages, format)
+            if format == "csljson":
+                arr = json.loads(text) if text else []
+                new = [e for e in arr if e.get("id") and e["id"] not in seen]
+                seen.update(e["id"] for e in new if e.get("id"))
+                if new:
+                    all_pages.append(json.dumps(new))
+            elif text.strip():
+                all_pages.append(text)
+        return self._assemble_pages(all_pages, format)
+
+    @staticmethod
+    def _assemble_pages(pages: list[str], format: str) -> tuple[str, int]:
+        """Combine paginated pages into a single string; report item count."""
+        if format == "csljson":
+            merged: list[Any] = []
+            for page in pages:
+                if page:
+                    merged.extend(json.loads(page))
+            return (
+                json.dumps(merged, indent=2, ensure_ascii=False) if merged else "",
+                len(merged),
+            )
+        non_empty = [p.strip() for p in pages if p and p.strip()]
+        text = ("\n\n".join(non_empty) + "\n") if non_empty else ""
+        # Best-effort record count: @entries for bibtex, "TY  -" starts for ris
+        if format == "bibtex":
+            count = len(re.findall(r"^@\w+\s*[{(]", text, flags=re.MULTILINE))
+        else:  # ris
+            count = len(re.findall(r"^TY\s{2}-", text, flags=re.MULTILINE))
+        return text, count
 
     def _create_item_from_citation(self, citation: Citation) -> dict[str, Any] | None:
         """Create Zotero item from citation.

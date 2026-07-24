@@ -91,3 +91,29 @@ def test_makefile_template_has_bib_target() -> None:
         line for line in content.splitlines() if line.startswith("all:")
     )
     assert " bib" in all_line, f"`bib` missing from `all:` recipe: {all_line!r}"
+
+
+@pytest.mark.ai_generated
+def test_makefile_template_has_bibs_targets() -> None:
+    """Generated Makefile exposes `bibs` and `bibs-list` targets (per-collection)."""
+    template_path = (
+        Path(__file__).parent.parent / "docflow" / "templates" / "Makefile.template"
+    )
+    content = template_path.read_text()
+
+    assert "\nbibs:\n" in content, "Missing `bibs:` target"
+    assert "\nbibs-list:\n" in content, "Missing `bibs-list:` target"
+    assert "docflow zotero export-collections" in content
+    assert "docflow zotero list-collections" in content
+    # Neither should be a prerequisite of `all:` (rate-limit concern)
+    all_line = next(
+        line for line in content.splitlines() if line.startswith("all:")
+    )
+    assert " bibs" not in all_line, (
+        f"`bibs` should not be in `all:` recipe: {all_line!r}"
+    )
+    # And they're in .PHONY
+    phony_line = next(
+        line for line in content.splitlines() if line.startswith(".PHONY:")
+    )
+    assert " bibs " in phony_line and " bibs-list " in phony_line
