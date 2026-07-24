@@ -1,13 +1,17 @@
 """Main CLI entry point for docflow."""
 
 import json
+import os
 import sys
 from pathlib import Path
+from typing import Any
 
 import click
+import yaml
 
 from docflow import __version__
 from docflow.config import load_config
+from docflow.config.loader import ConfigNotFoundError
 from docflow.convert.spreadsheet import (
     convert_spreadsheet,
     extract_citations_from_spreadsheet,
@@ -15,7 +19,83 @@ from docflow.convert.spreadsheet import (
 )
 from docflow.extract.citations import Citation, CitationType
 from docflow.extract.docx import extract_comments_from_docx, format_comments_as_json
-from docflow.integrations.zotero import ZoteroClient
+from docflow.integrations.zotero import (
+    SUPPORTED_EXPORT_FORMATS,
+    SUPPORTED_NAMING_SCHEMES,
+    CollectionNode,
+    LibraryResolutionError,
+    RouteMatchError,
+    RoutingRules,
+    ZoteroClient,
+    resolve_library_from_key,
+)
+
+
+def _build_zotero_client(
+    ctx: click.Context, collection_hint: str | None = None
+) -> ZoteroClient:
+    """Construct a ZoteroClient from config, or from env vars if no config exists.
+
+    Env-var fallback: ``ZOTERO_API_KEY`` (or ``DOCFLOW_ZOTERO_API_KEY``) is
+    the only strictly required variable.  If ``ZOTERO_GROUP_ID`` is not set,
+    the group / user library is auto-discovered from the API key via
+    Zotero's ``/keys/current`` endpoint; ``collection_hint`` (typically the
+    CLI ``--collection``) disambiguates across multiple accessible groups.
+    Also respects ``ZOTERO_MODE`` (``group`` | ``personal``, defaults to
+    ``group``).  Exits the process with an actionable message on failure.
+    """
+    try:
+        config = load_config(ctx.obj.get("config_path"))
+    except ConfigNotFoundError:
+        config = None
+    except Exception as e:
+        click.echo(f"Error loading config: {e}", err=True)
+        sys.exit(1)
+
+    if config is not None:
+        try:
+            return ZoteroClient.from_config(config)
+        except ValueError as e:
+            click.echo(f"Error: {e}", err=True)
+            sys.exit(1)
+
+    # No config; try env vars.
+    api_key = os.environ.get("ZOTERO_API_KEY") or os.environ.get("DOCFLOW_ZOTERO_API_KEY")
+    group_id = (
+        os.environ.get("ZOTERO_GROUP_ID")
+        or os.environ.get("DOCFLOW_ZOTERO_GROUP_ID")
+    )
+    mode = os.environ.get("ZOTERO_MODE", "group")
+
+    if not api_key:
+        click.echo(
+            "Error: no docflow config found, and ZOTERO_API_KEY is not set "
+            "in the environment.\n"
+            "Either run `docflow init` in this project, or set:\n"
+            "  export ZOTERO_API_KEY=...",
+            err=True,
+        )
+        sys.exit(1)
+
+    if not group_id:
+        try:
+            group_id, mode = resolve_library_from_key(api_key, collection_hint)
+        except LibraryResolutionError as e:
+            click.echo(f"Error: {e}", err=True)
+            sys.exit(1)
+        except Exception as e:
+            click.echo(
+                f"Error resolving Zotero library from API key: {e}\n"
+                "Set ZOTERO_GROUP_ID explicitly to skip auto-detection.",
+                err=True,
+            )
+            sys.exit(1)
+
+    try:
+        return ZoteroClient(group_id=group_id, api_key=api_key, mode=mode)
+    except ValueError as e:
+        click.echo(f"Error: {e}", err=True)
+        sys.exit(1)
 
 
 @click.group()
@@ -472,6 +552,31 @@ def comments(
             sys.exit(1)
 
 
+def _load_citations(files: tuple[str, ...]) -> list[Citation]:
+    """Load Citation objects from citation-JSON files.
+
+    Recognises the optional per-item ``collection`` and ``tags`` fields
+    introduced for per-collection routing.
+    """
+    citations: list[Citation] = []
+    for file_path in files:
+        path = Path(file_path)
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+
+        for cit_data in data.get("citations", []):
+            citations.append(
+                Citation(
+                    type=CitationType(cit_data["type"]),
+                    value=cit_data["value"],
+                    context=cit_data.get("context", ""),
+                    collection=cit_data.get("collection"),
+                    tags=list(cit_data.get("tags") or []),
+                )
+            )
+    return citations
+
+
 @zotero.command()
 @click.argument("files", nargs=-1, type=click.Path(exists=True), required=True)
 @click.option("--collection", help="Zotero collection key")
@@ -489,42 +594,14 @@ def check(
         docflow zotero check manuscript_comments.json
         docflow zotero check --collection ABCD1234 *.json
     """
-    # Load config to get Zotero credentials
-    try:
-        config = load_config(ctx.obj.get("config_path"))
-    except Exception as e:
-        click.echo(f"Error loading config: {e}", err=True)
-        click.echo(
-            "Make sure .docflow/config.yaml exists or set ZOTERO_API_KEY", err=True
-        )
-        sys.exit(1)
-
-    # Get Zotero client
-    try:
-        client = ZoteroClient.from_config(config)
-    except ValueError as e:
-        click.echo(f"Error: {e}", err=True)
-        sys.exit(1)
+    client = _build_zotero_client(ctx, collection_hint=collection)
 
     # Load citations from all files
-    all_citations = []
-    for file_path in files:
-        path = Path(file_path)
-        try:
-            with open(path, encoding="utf-8") as f:
-                data = json.load(f)
-
-            for cit_data in data.get("citations", []):
-                all_citations.append(
-                    Citation(
-                        type=CitationType(cit_data["type"]),
-                        value=cit_data["value"],
-                        context=cit_data.get("context", ""),
-                    )
-                )
-        except Exception as e:
-            click.echo(f"Error loading {path}: {e}", err=True)
-            sys.exit(1)
+    try:
+        all_citations = _load_citations(files)
+    except Exception as e:
+        click.echo(f"Error loading citations: {e}", err=True)
+        sys.exit(1)
 
     if not all_citations:
         click.echo("No citations found in input files")
@@ -554,13 +631,19 @@ def check(
 
 @zotero.command()
 @click.argument("files", nargs=-1, type=click.Path(exists=True), required=True)
-@click.option("--collection", help="Zotero collection key")
+@click.option("--collection", help="Zotero collection key (default destination)")
+@click.option(
+    "--rules",
+    type=click.Path(exists=True, dir_okay=False),
+    help="YAML routing rules for per-citation collection assignment",
+)
 @click.option("--dry-run", is_flag=True, help="Preview without actually pushing")
 @click.pass_context
 def push(
     ctx: click.Context,
     files: tuple[str, ...],
     collection: str | None,
+    rules: str | None,
     dry_run: bool,
 ) -> None:
     """Push citations to Zotero library.
@@ -568,44 +651,33 @@ def push(
     Loads citations from JSON files and adds them to your Zotero library.
     Automatically fetches metadata from CrossRef for DOIs and deduplicates.
 
+    Citations in the input JSON may carry an optional ``collection`` field
+    that overrides ``--collection`` for that entry.  For richer routing,
+    supply ``--rules RULES.yaml``.
+
     \b
     Examples:
         docflow zotero push manuscript_comments.json
         docflow zotero push --dry-run *.json
         docflow zotero push --collection ABCD1234 file.json
+        docflow zotero push --rules routes.yaml file.json
     """
-    # Load config
-    try:
-        config = load_config(ctx.obj.get("config_path"))
-    except Exception as e:
-        click.echo(f"Error loading config: {e}", err=True)
-        sys.exit(1)
-
-    # Get Zotero client
-    try:
-        client = ZoteroClient.from_config(config)
-    except ValueError as e:
-        click.echo(f"Error: {e}", err=True)
-        sys.exit(1)
+    client = _build_zotero_client(ctx, collection_hint=collection)
 
     # Load citations
-    all_citations = []
-    for file_path in files:
-        path = Path(file_path)
-        try:
-            with open(path, encoding="utf-8") as f:
-                data = json.load(f)
+    try:
+        all_citations = _load_citations(files)
+    except Exception as e:
+        click.echo(f"Error loading citations: {e}", err=True)
+        sys.exit(1)
 
-            for cit_data in data.get("citations", []):
-                all_citations.append(
-                    Citation(
-                        type=CitationType(cit_data["type"]),
-                        value=cit_data["value"],
-                        context=cit_data.get("context", ""),
-                    )
-                )
-        except Exception as e:
-            click.echo(f"Error loading {path}: {e}", err=True)
+    # Load routing rules if requested
+    routing: RoutingRules | None = None
+    if rules:
+        try:
+            routing = RoutingRules.from_file(Path(rules))
+        except (RouteMatchError, OSError) as e:
+            click.echo(f"Error loading rules: {e}", err=True)
             sys.exit(1)
 
     if not all_citations:
@@ -619,7 +691,7 @@ def push(
 
     # Push items
     result = client.push_items(
-        all_citations, collection_key=collection, dry_run=dry_run
+        all_citations, collection_key=collection, dry_run=dry_run, rules=routing
     )
 
     # Display results
@@ -640,6 +712,312 @@ def push(
             click.echo("\nFailed to add:")
             for cit in result["failed"]:
                 click.echo(f"  • {cit.type.value}: {cit.value}")
+            sys.exit(1)
+
+
+@zotero.command()
+@click.option(
+    "--collection",
+    default=None,
+    help="Zotero collection key; omit to export the whole library. "
+    "Pass an empty string to override a configured default.",
+)
+@click.option(
+    "--format",
+    "-f",
+    "format_",
+    type=click.Choice(list(SUPPORTED_EXPORT_FORMATS)),
+    default="bibtex",
+    show_default=True,
+    help="Export format",
+)
+@click.option(
+    "--output",
+    "-o",
+    type=click.Path(),
+    default=None,
+    help="Output file path [default: stdout]",
+)
+@click.pass_context
+def export(
+    ctx: click.Context,
+    collection: str | None,
+    format_: str,
+    output: str | None,
+) -> None:
+    """Export Zotero library (or a collection) to BibTeX/CSL-JSON/RIS.
+
+    \b
+    Examples:
+        docflow zotero export > refs.bib
+        docflow zotero export --output refs.bib
+        docflow zotero export --collection ABCD1234 --format csljson
+        docflow zotero export --format ris -o refs.ris
+    """
+    client = _build_zotero_client(ctx, collection_hint=collection or None)
+
+    # Resolve collection: CLI wins.  ``--collection ""`` explicitly means
+    # "no collection" (whole library).  When neither the CLI flag nor a
+    # config default is present, whole-library export is the default.
+    config_default: str | None = None
+    try:
+        cfg = load_config(ctx.obj.get("config_path"))
+        if cfg.zotero:
+            config_default = cfg.zotero.collection_key
+    except ConfigNotFoundError:
+        pass
+    except Exception:
+        # Non-fatal – client already built from env vars if we got here.
+        pass
+
+    if collection is None:
+        coll_key: str | None = config_default
+    elif collection == "":
+        coll_key = None
+    else:
+        coll_key = collection
+
+    try:
+        content = client.export_bibtex(
+            collection_key=coll_key,
+            output_path=Path(output) if output else None,
+            format=format_,
+        )
+    except ValueError as e:
+        click.echo(f"Error: {e}", err=True)
+        sys.exit(1)
+
+    if output:
+        click.echo(f"Wrote {len(content)} bytes to {output}", err=True)
+    else:
+        click.echo(content, nl=False)
+
+
+@zotero.command(name="add-dois")
+@click.argument("file", type=click.Path(exists=True, dir_okay=False), required=False)
+@click.option("--collection", help="Zotero collection key")
+@click.option("--dry-run", is_flag=True, help="Preview without actually pushing")
+@click.pass_context
+def add_dois(
+    ctx: click.Context,
+    file: str | None,
+    collection: str | None,
+    dry_run: bool,
+) -> None:
+    """Push a plain-text list of DOIs to Zotero.
+
+    One DOI per line; blank lines and lines starting with '#' are ignored.
+    Reads from FILE if given, otherwise from stdin.
+
+    \b
+    Examples:
+        docflow zotero add-dois --collection ABCD1234 < dois.txt
+        docflow zotero add-dois dois.txt
+    """
+    client = _build_zotero_client(ctx, collection_hint=collection)
+
+    if file:
+        text = Path(file).read_text(encoding="utf-8")
+    else:
+        text = sys.stdin.read()
+
+    dois: list[str] = []
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        dois.append(line)
+
+    if not dois:
+        click.echo("No DOIs found on input", err=True)
+        return
+
+    citations = [
+        Citation(
+            type=(
+                CitationType.BIORXIV
+                if doi.startswith("10.1101/")
+                else CitationType.DOI
+            ),
+            value=doi,
+        )
+        for doi in dois
+    ]
+
+    click.echo(f"Loaded {len(citations)} DOI(s)")
+    if dry_run:
+        click.echo("DRY RUN - No changes will be made")
+
+    result = client.push_items(
+        citations, collection_key=collection, dry_run=dry_run
+    )
+
+    if dry_run:
+        click.echo(f"\n✓ Would add: {len(result['new'])}")
+        click.echo(f"  Would skip (existing): {len(result['existing'])}")
+    else:
+        click.echo(f"\n✓ Added: {len(result['added'])}")
+        click.echo(f"  Skipped (existing): {len(result['skipped'])}")
+        click.echo(f"  Failed: {len(result['failed'])}")
+
+        if result["failed"]:
+            click.echo("\nFailed to add:")
+            for cit in result["failed"]:
+                click.echo(f"  • {cit.type.value}: {cit.value}")
+            sys.exit(1)
+
+
+def _print_collection_tree(nodes: list[CollectionNode], indent: int = 0) -> None:
+    """Render a CollectionNode tree as an indented text listing."""
+    for node in nodes:
+        prefix = "  " * indent
+        click.echo(
+            f"{prefix}{node.name:<50} [{node.key}]  ({node.num_items})"
+        )
+        if node.children:
+            _print_collection_tree(node.children, indent + 1)
+
+
+def _nodes_to_json(nodes: list[CollectionNode]) -> list[dict[str, Any]]:
+    """Serialise a CollectionNode tree as a JSON-safe list of dicts."""
+    return [
+        {
+            "key": n.key,
+            "name": n.name,
+            "parent_key": n.parent_key,
+            "num_items": n.num_items,
+            "children": _nodes_to_json(n.children),
+        }
+        for n in nodes
+    ]
+
+
+@zotero.command(name="list-collections")
+@click.option("--parent", default=None, help="Collection key to root the tree")
+@click.option(
+    "--format",
+    "-f",
+    "format_",
+    type=click.Choice(["text", "json", "yaml"]),
+    default="text",
+    show_default=True,
+    help="Output format",
+)
+@click.pass_context
+def list_collections(
+    ctx: click.Context, parent: str | None, format_: str
+) -> None:
+    """List Zotero collections as a tree (name, key, item count).
+
+    \b
+    Examples:
+        docflow zotero list-collections
+        docflow zotero list-collections --parent BZ69VS62
+        docflow zotero list-collections --format json
+    """
+    client = _build_zotero_client(ctx, collection_hint=parent)
+    nodes = client.list_collections(parent_key=parent)
+
+    if format_ == "text":
+        if not nodes:
+            click.echo("(no collections)")
+            return
+        _print_collection_tree(nodes)
+    elif format_ == "json":
+        click.echo(json.dumps(_nodes_to_json(nodes), indent=2))
+    else:  # yaml
+        click.echo(yaml.safe_dump(_nodes_to_json(nodes), sort_keys=False), nl=False)
+
+
+@zotero.command(name="export-collections")
+@click.option("--parent", default=None, help="Collection key to root under")
+@click.option(
+    "--output-dir",
+    "-o",
+    type=click.Path(),
+    default="bibs",
+    show_default=True,
+    help="Directory to write per-collection files into",
+)
+@click.option(
+    "--format",
+    "-f",
+    "format_",
+    type=click.Choice(list(SUPPORTED_EXPORT_FORMATS)),
+    default="bibtex",
+    show_default=True,
+    help="Export format",
+)
+@click.option(
+    "--naming",
+    type=click.Choice(list(SUPPORTED_NAMING_SCHEMES)),
+    default="slug",
+    show_default=True,
+    help="Filename derivation from collection name",
+)
+@click.option(
+    "--recursive/--no-recursive",
+    default=True,
+    show_default=True,
+    help="Include items from subcollections in each output .bib",
+)
+@click.option(
+    "--skip-empty/--keep-empty",
+    default=True,
+    show_default=True,
+    help="Omit collections with zero items after fetching",
+)
+@click.option(
+    "--manifest",
+    type=click.Path(),
+    default=None,
+    help="Manifest path [default: <output-dir>/index.yaml]",
+)
+@click.pass_context
+def export_collections(
+    ctx: click.Context,
+    parent: str | None,
+    output_dir: str,
+    format_: str,
+    naming: str,
+    recursive: bool,
+    skip_empty: bool,
+    manifest: str | None,
+) -> None:
+    """Export each top-level collection to its own bibliography file.
+
+    Writes one file per (top-level) collection under the given parent,
+    plus a YAML manifest mapping keys → names → filenames.
+
+    \b
+    Examples:
+        docflow zotero export-collections
+        docflow zotero export-collections --parent BZ69VS62 -o bibs/
+        docflow zotero export-collections --naming preserve --format csljson
+    """
+    client = _build_zotero_client(ctx, collection_hint=parent)
+    out = Path(output_dir)
+    manifest_path = Path(manifest) if manifest else None
+
+    manifest_dict = client.export_collection_tree(
+        output_dir=out,
+        parent_key=parent,
+        format=format_,
+        naming=naming,
+        recursive=recursive,
+        skip_empty=skip_empty,
+        manifest_path=manifest_path,
+    )
+
+    written = manifest_dict.get("collections") or []
+    skipped = manifest_dict.get("skipped") or []
+    click.echo(f"✓ Wrote {len(written)} file(s) to {out}/")
+    for entry in written:
+        click.echo(f"  • {entry['file']} ({entry['item_count']} items)")
+    if skipped:
+        click.echo(f"  Skipped {len(skipped)} empty collection(s):")
+        for entry in skipped:
+            click.echo(f"    - {entry['name']} [{entry['key']}]")
 
 
 @main.command()

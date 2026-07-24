@@ -26,6 +26,8 @@ class Citation:
     value: str
     context: str = field(default="")  # Surrounding text
     raw_text: str = field(default="")  # Original text containing citation
+    collection: str | None = field(default=None)  # Optional Zotero collection key
+    tags: list[str] = field(default_factory=list)  # Optional tags for routing
 
     def normalize(self) -> str:
         """Normalize citation value (e.g., strip bioRxiv version).
@@ -46,12 +48,17 @@ class Citation:
         Returns:
             Dictionary representation
         """
-        return {
+        d: dict[str, Any] = {
             "type": self.type.value,
             "value": self.value,
             "normalized": self.normalize(),
             "context": self.context,
         }
+        if self.collection is not None:
+            d["collection"] = self.collection
+        if self.tags:
+            d["tags"] = list(self.tags)
+        return d
 
 
 # Regex patterns for citation detection

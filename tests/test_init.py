@@ -224,3 +224,45 @@ def test_init_requires_name() -> None:
 
     assert result.exit_code != 0
     assert "Missing option '--name'" in result.output
+
+
+@pytest.mark.ai_generated
+def test_init_makefile_has_refs_bib_target(tmp_path) -> None:
+    """`docflow init` writes a Makefile with a working refs.bib target."""
+    runner = CliRunner()
+    (tmp_path / ".git").mkdir()  # skip datalad create
+
+    result = runner.invoke(
+        main, ["init", "--name", "T", str(tmp_path)]
+    )
+    assert result.exit_code == 0, result.output
+
+    makefile_content = (tmp_path / "Makefile").read_text()
+    assert "refs.bib:" in makefile_content
+    assert "bib: refs.bib" in makefile_content
+    assert 'docflow zotero export --output "$@"' in makefile_content
+    # `bib` is part of the top-level `all:` recipe
+    all_lines = [
+        line for line in makefile_content.splitlines()
+        if line.startswith("all:")
+    ]
+    assert all_lines, "Missing `all:` recipe in generated Makefile"
+    assert " bib" in all_lines[0], f"`bib` missing from `all:` recipe: {all_lines[0]!r}"
+
+
+@pytest.mark.ai_generated
+def test_init_makefile_refs_bib_included_without_zotero_group(tmp_path) -> None:
+    """The refs.bib target is unconditional — env-var-guarded at runtime."""
+    runner = CliRunner()
+    (tmp_path / ".git").mkdir()
+
+    # No --zotero-group-id passed
+    result = runner.invoke(
+        main, ["init", "--name", "T", str(tmp_path)]
+    )
+    assert result.exit_code == 0, result.output
+
+    makefile_content = (tmp_path / "Makefile").read_text()
+    assert "refs.bib:" in makefile_content
+    # And it's env-var-guarded, so missing key produces an actionable error
+    assert 'ZOTERO_API_KEY' in makefile_content
